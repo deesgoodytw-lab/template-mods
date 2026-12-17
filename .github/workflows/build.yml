@@ -9,21 +9,25 @@ jobs:
   build:
     name: Build Android
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: default
     steps:
       - uses: actions/checkout@v4
+
+      - name: Move default mod to root for builder
+        run: cp -rf default/* . && rm -rf default minimal
 
       - name: Build Android64
         id: build64
         uses: geode-sdk/build-geode-mod@main
         with:
-          path: default
           target: Android64
 
       - name: Build Android32
         id: build32
         uses: geode-sdk/build-geode-mod@main
         with:
-          path: default
           target: Android32
 
       - name: Upload Android64 Mod
