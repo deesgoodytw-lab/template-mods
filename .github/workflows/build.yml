@@ -1,0 +1,40 @@
+name: Build Geode Mod
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Android64
+        id: build64
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          path: default
+          target: Android64
+
+      - name: Build Android32
+        id: build32
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          path: default
+          target: Android32
+
+      - name: Upload Android64 Mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mod-Android64
+          path: ${{ steps.build64.outputs.build-output }}
+
+      - name: Upload Android32 Mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mod-Android32
+          path: ${{ steps.build32.outputs.build-output }}
+          
