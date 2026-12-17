@@ -1,41 +1,40 @@
 name: Build Geode Mod
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - "**"
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        config:
-        - target: win
-        - target: macm1
-        - target: macintel
-        - target: ios
-        - target: android32
-        - target: android64
-
-    name: Build ${{ matrix.config.target }}
+    name: Build Android
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
 
-      - uses: geode-sdk/build-geode-mod-docker@v1
+      - name: Build Android64
+        id: build64
+        uses: geode-sdk/build-geode-mod@main
         with:
-          target: ${{ matrix.config.target }}
-          upload: true
+          working-directory: default
+          target: Android64
 
-  merge:
-    name: Merge
-    runs-on: ubuntu-latest
-    needs: ['build']
-
-    steps:
-      - uses: geode-sdk/build-geode-mod-docker/merge@v1
+      - name: Build Android32
+        id: build32
+        uses: geode-sdk/build-geode-mod@main
         with:
-          upload: true
+          working-directory: default
+          target: Android32
+
+      - name: Upload Android64 Mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mod-Android64
+          path: ${{ steps.build64.outputs.build-output }}
+
+      - name: Upload Android32 Mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mod-Android32
+          path: ${{ steps.build32.outputs.build-output }}
+          
