@@ -24,7 +24,7 @@ static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) 
         else h = 60.0f * (((rf - gf) / diff) + 4.0f);
     }
     if (h < 0.0f) h += 360.0f;
-    return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f), cmax - 1.0f, false, false };
+    return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f), (cmax - 1.0f) * 0.85f, false, false };
 }
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 12 && std::abs((int)a[1] - b[1]) <= 12 && std::abs((int)a[2] - b[2]) <= 12; }
@@ -46,7 +46,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     if (cfg.autoFit && !cfg.nativeRes) { outW = cfg.unlock ? 180 : 128; outH = std::max(1, (int)std::round((float)h * ((float)outW / w))); }
     else if (!cfg.nativeRes) { outW = std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160); outH = std::max(1, (int)std::round((float)h * ((float)outW / w))); }
     int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 35));
-    float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.2f * scale;
+    float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
     if (auto* cTrig = static_cast<EffectGameObject*>(ed->createObject(899, { 0.0f, 300.0f }, false))) { cTrig->m_triggerTargetColor = { 255, 0, 0 }; cTrig->m_targetColor = 1; cTrig->m_duration = 0.0f; }
@@ -68,11 +68,13 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                if (auto* obj = ed->createObject(917, { 210.0f + (x + (run - 1) * 0.5f) * step, 135.0f + (outH - 1 - y) * step }, false)) {
-                    obj->setScaleX(scale * run * 1.02f); obj->setScaleY(scale * 1.03f); obj->m_zLayer = ZLayer::B2;
+                // Object 211 is a full 30x30 solid block; Color ID 1 (Red) + HSV fills it with vibrant color
+                if (auto* obj = ed->createObject(211, { 210.0f + (x + (run - 1) * 0.5f) * step, 135.0f + (outH - 1 - y) * step }, false)) {
+                    obj->setScaleX(scale * run * 1.03f); obj->setScaleY(scale * 1.04f); obj->m_zLayer = ZLayer::B2;
                     auto hsv = rgbToGJHsv(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
-                    if (!obj->m_baseColor) obj->m_baseColor = new GJSpriteColor();
-                    obj->m_baseColor->m_colorID = 1; obj->m_baseColor->m_usesHSV = true; obj->m_baseColor->m_hsv = hsv;
+                    if (obj->m_baseColor) { obj->m_baseColor->m_colorID = 1; obj->m_baseColor->m_usesHSV = true; obj->m_baseColor->m_hsv = hsv; }
+                    if (obj->m_detailColor) { obj->m_detailColor->m_colorID = 1; obj->m_detailColor->m_usesHSV = true; obj->m_detailColor->m_hsv = hsv; }
+                    obj->updateMainColor(); obj->updateSecondaryColor();
                     if (totalF > 1) obj->addToGroup(fg); ++placed;
                 }
                 x += run;
@@ -86,7 +88,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     }
     if (totalF > 1) if (auto* st = static_cast<SpawnTriggerGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) { st->m_targetGroupID = 300; st->m_spawnDelay = 0.0f; }
     if (delays) stbi_image_free(delays); stbi_image_free(data); ed->updateOptions();
-    Notification::create(fmt::format("Color {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
+    Notification::create(fmt::format("Solid Color {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
 }
 
 class GifPopup : public geode::Popup {
@@ -117,6 +119,3 @@ public:
 };
 
 class $modify(GifEditorUI, EditorUI) {
-    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
-    void onBtn(CCObject*) { GifPopup::create()->show(); }
-};
