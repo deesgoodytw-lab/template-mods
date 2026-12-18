@@ -15,18 +15,14 @@
 
 using namespace geode::prelude;
 
-struct GifCfg { int width = 128, frames = 20; float delay = 0.08f; bool unlock = false, nativeRes = false, autoFit = true; };
+struct GifCfg { int width = 96, frames = 20; float delay = 0.08f; bool unlock = false, autoFit = true, camFocus = true; };
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16; }
 
-static int getRGBChannel(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nextChan, std::string& trigStr) {
-    int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8;
-    int key = (qr << 16) | (qg << 8) | qb;
-    auto it = pal.find(key);
-    if (it != pal.end()) return it->second;
-    int chan = (nextChan <= 950) ? nextChan++ : 10;
-    pal[key] = chan;
-    // Create a real GD Color Trigger (899) at X=0 for this exact RGB color (zero HSV parsing needed!)
+static int getRGBChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nextChan, std::string& trigStr) {
+    int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8, key = (qr << 16) | (qg << 8) | qb;
+    auto it = pal.find(key); if (it != pal.end()) return it->second;
+    int chan = (nextChan <= 950) ? nextChan++ : 10; pal[key] = chan;
     trigStr += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (chan % 300), qr, qg, qb, chan);
     return chan;
 }
@@ -42,15 +38,12 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) { Notification::create("Invalid GIF/Image!", NotificationIcon::Error)->show(); return; }
 
-    int outW = cfg.nativeRes ? w : (cfg.autoFit ? (cfg.unlock ? 180 : 128) : std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160));
-    int outH = cfg.nativeRes ? h : std::max(1, (int)std::round((float)h * ((float)outW / w)));
-    int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 35));
+    int outW = cfg.autoFit ? (cfg.unlock ? 150 : 96) : std::clamp(cfg.width, 8, cfg.unlock ? 400 : 140);
+    int outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
+    int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 30));
     float baseScale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * baseScale, s917 = baseScale * 4.0f;
-    size_t stride = (size_t)w * h * 4; int placed = 0, nextChan = 10;
-
-    std::map<int, int> pal;
-    std::string lvl;
-    std::vector<unsigned char> row(outW * 4);
+    size_t stride = (size_t)w * h * 4; int nextChan = 10;
+    std::map<int, int> pal; std::string lvl; std::vector<unsigned char> row(outW * 4);
 
     for (int i = 0; i < totalF; ++i) {
         int fg = 100 + i; const unsigned char* ptr = data + (i * stride);
@@ -65,12 +58,11 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                int chan = getRGBChannel(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nextChan, lvl);
+                int chan = getRGBChan(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nextChan, lvl);
                 float px = 210.0f + (x + (run - 1) * 0.5f) * step, py = 135.0f + (outH - 1 - y) * step;
                 std::string grp = (totalF > 1) ? fmt::format(",57,{}", fg) : "";
-                // Object 917 with direct RGB Color Channel (21,chan,22,chan) - guaranteed solid color!
                 lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", px, py, chan, chan, s917 * run * 1.03f, s917 * 1.04f, grp);
-                ++placed; x += run;
+                x += run;
             }
         }
         if (totalF > 1) {
@@ -82,33 +74,47 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
         }
     }
     if (totalF > 1) lvl += "1,1268,2,60,3,360,51,300,63,0;";
-    if (delays) stbi_image_free(delays); stbi_image_free(data);
 
-    ed->createObjectsFromString(lvl, true, true);
-    ed->updateOptions();
-    Notification::create(fmt::format("RGB {}x{} ({} frames, {} colors)!", outW, outH, totalF, (int)pal.size()), NotificationIcon::Success)->show();
+    // Camera Focus & Jump-to-Exit (Group 499 = Target Anchor, Group 500 = Exit/Restore)
+    if (cfg.camFocus) {
+        float midX = 210.0f + (outW * 0.5f) * step, midY = 135.0f + (outH * 0.5f) * step;
+        lvl += fmt::format("1,1765,2,{:.1f},3,{:.1f},57,499;", midX, midY); // Invisible center anchor (Group 499)
+        lvl += "1,1913,2,60,3,300,10,0.4,371,1.65,85,1;"; // Zoom in 1.65x smoothly at X=60
+        lvl += "1,1914,2,60,3,330,10,0.4,51,499,85,1;"; // Static camera lock onto Group 499
+        lvl += "1,1595,2,60,3,270,51,500,82,1;"; // Touch trigger (Jump to activate Exit Group 500)
+        lvl += "1,1913,2,90,3,300,10,0.4,371,1.0,85,1,57,500,62,1;"; // Zoom back out to 1.0x on jump
+        lvl += "1,1914,2,90,3,330,10,0.4,111,1,57,500,62,1;"; // Exit static camera lock on jump
+    }
+    if (delays) stbi_image_free(delays); stbi_image_free(data);
+    ed->createObjectsFromString(lvl, true, true); ed->updateOptions();
+    Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totalF), NotificationIcon::Success)->show();
 }
 
 class GifPopup : public geode::Popup {
 protected:
-    TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr, *m_fit = nullptr;
+    TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_cam = nullptr;
     bool init() {
-        if (!Popup::init(370.0f, 255.0f)) return false;
-        this->setTitle("GIF & Image Importer (RGB)"); auto sz = m_mainLayer->getContentSize();
-        auto row = [&](const char* t, const char* d, float y, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.32f); l->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(l); o = TextInput::create(90.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + 75, y }); m_mainLayer->addChild(o); };
-        row("Custom Width (px):", "128", sz.height - 50, m_w); row("Max Frames:", "20", sz.height - 82, m_f); row("FPS Speed:", "12", sz.height - 114, m_fps);
+        if (!Popup::init(370.0f, 240.0f)) return false;
+        this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
+        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
+        row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto tog = [&](const char* t, float x, float lx, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f); o->toggle(on); o->setPosition({ x, -24 }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + lx, sz.height / 2 - 24 }); m_mainLayer->addChild(l); };
-        tog("Smooth Auto-Fit", -145, -128, true, m_fit); tog("Unlock Limits", -25, -8, false, m_unl); tog("Native Res", 85, 102, false, m_nat);
+        auto tog = [&](const char* t, float x, float y, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f); o->toggle(on); o->setPosition({ x, y }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + y }); m_mainLayer->addChild(l); };
+        tog("Auto-Fit", -135, 10, true, m_fit); tog("Unlock Limits", 15, 10, false, m_unl);
+        tog("Cam Zoom (Jump to Exit)", -135, -24, true, m_cam);
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ 0, -82 }); m->addChild(btn); return true;
+        btn->setPosition({ 0, -72 }); m->addChild(btn); return true;
     }
     void onPick(CCObject*) {
-        GifCfg cfg; cfg.autoFit = m_fit && m_fit->isToggled(); cfg.unlock = m_unl && m_unl->isToggled(); cfg.nativeRes = m_nat && m_nat->isToggled();
-        int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()), fps = std::atoi(m_fps->getString().c_str());
-        cfg.width = cfg.unlock ? (w >= 4 ? w : 180) : (w >= 8 && w <= 160 ? w : 128); cfg.frames = cfg.unlock ? (f >= 1 ? f : 120) : (f >= 1 && f <= 35 ? f : 20); cfg.delay = 1.0f / (float)(fps >= 1 && fps <= 60 ? fps : 12);
+        GifCfg cfg; cfg.autoFit = m_fit && m_fit->isToggled(); cfg.unlock = m_unl && m_unl->isToggled(); cfg.camFocus = m_cam && m_cam->isToggled();
+        int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str());
+        cfg.width = cfg.unlock ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96); cfg.frames = cfg.unlock ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
         utils::file::FilePickOptions opts; opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } }; this->onClose(nullptr);
-        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); });
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
+            if (!res.isOk()) return; auto opt = res.unwrap(); if (!opt) return;
+            std::ifstream f(opt.value().native(), std::ios::binary | std::ios::ate); std::vector<unsigned char> buf(f.tellg()); f.seekg(0, std::ios::beg);
+            if (f.read(reinterpret_cast<char*>(buf.data()), buf.size())) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
+        });
     }
 public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
@@ -118,5 +124,3 @@ class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
     void onBtn(CCObject*) { GifPopup::create()->show(); }
 };
-
-
