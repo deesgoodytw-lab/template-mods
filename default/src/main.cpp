@@ -134,10 +134,10 @@ public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
+static void showGifPopupCallback(CCObject*) { GifPopup::create()->show(); }
+
 class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) {
         if (!EditorUI::init(ed)) return false;
         auto sz = CCDirector::sharedDirector()->getWinSize();
         auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onOpen));
-        auto m = CCMenu::create(); m->setPosition({ 185.0f, sz.height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true;
-}
