@@ -15,7 +15,7 @@ using namespace geode::prelude;
 
 struct GifCfg { int width = 128, frames = 20; float delay = 0.08f; bool unlock = false, nativeRes = false, autoFit = true; };
 
-static ccHSVValue rgbToHsv(unsigned char r, unsigned char g, unsigned char b) {
+static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) {
     float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
     float cmax = std::max({ rf, gf, bf }), cmin = std::min({ rf, gf, bf }), diff = cmax - cmin, h = 0.0f;
     if (diff > 0.0001f) {
@@ -24,7 +24,10 @@ static ccHSVValue rgbToHsv(unsigned char r, unsigned char g, unsigned char b) {
         else h = 60.0f * (((rf - gf) / diff) + 4.0f);
     }
     if (h < 0.0f) h += 360.0f;
-    return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? 0.0f : (diff / cmax), cmax, false, false };
+    float gjH = (h > 180.0f) ? (h - 360.0f) : h;
+    float gjS = (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f);
+    float gjV = cmax - 1.0f;
+    return { gjH, gjS, gjV, false, false };
 }
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
@@ -57,8 +60,9 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.2f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
+    // Set Color Channel 1 to Pure Red (255,0,0) so GD HSV shifts Hue/Sat/Val into any RGB color
     if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) {
-        if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 255, 255 }; ca->m_toColor = { 255, 255, 255 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
+        if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 0, 0 }; ca->m_toColor = { 255, 0, 0 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
     }
 
     std::vector<unsigned char> row(outW * 4);
@@ -77,8 +81,11 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
                 if (auto* obj = ed->createObject(211, { 210.0f + (x + (run - 1) * 0.5f) * step, 135.0f + (outH - 1 - y) * step }, false)) {
                     obj->setScaleX(scale * run * 1.02f); obj->setScaleY(scale * 1.03f); obj->m_zLayer = ZLayer::B2;
+                    auto hsv = rgbToGJHsv(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
                     if (!obj->m_baseColor) obj->m_baseColor = new GJSpriteColor();
-                    obj->m_baseColor->m_colorID = 1; obj->m_baseColor->m_usesHSV = true; obj->m_baseColor->m_hsv = rgbToHsv(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
+                    obj->m_baseColor->m_colorID = 1; obj->m_baseColor->m_usesHSV = true; obj->m_baseColor->m_hsv = hsv;
+                    if (!obj->m_detailColor) obj->m_detailColor = new GJSpriteColor();
+                    obj->m_detailColor->m_colorID = 1; obj->m_detailColor->m_usesHSV = true; obj->m_detailColor->m_hsv = hsv;
                     if (totalF > 1) obj->addToGroup(fg); ++placed;
                 }
                 x += run;
@@ -92,7 +99,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     }
     if (totalF > 1) if (auto* st = static_cast<SpawnTriggerGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) { st->m_targetGroupID = 300; st->m_spawnDelay = 0.0f; }
     if (delays) stbi_image_free(delays); stbi_image_free(data); ed->updateOptions();
-    Notification::create(fmt::format("Smooth {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
+    Notification::create(fmt::format("Color {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
 }
 
 class GifPopup : public geode::Popup {
@@ -101,7 +108,7 @@ protected:
     CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr, *m_fit = nullptr;
     bool init() {
         if (!Popup::init(370.0f, 255.0f)) return false;
-        this->setTitle("GIF & Image Importer (Smooth)");
+        this->setTitle("GIF & Image Importer (Color)");
         auto sz = m_mainLayer->getContentSize();
         auto row = [&](const char* t, const char* d, float y, TextInput*& o) {
             auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.32f); l->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(l);
@@ -137,8 +144,3 @@ public:
 class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) {
         if (!EditorUI::init(ed)) return false;
-        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
-        auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true;
-    }
-    void onBtn(CCObject*) { GifPopup::create()->show(); }
-};
