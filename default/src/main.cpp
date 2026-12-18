@@ -1,271 +1,116 @@
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/modify/LevelEditorLayer.hpp>
-#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/ui/Popup.hpp>
+#include <Geode/ui/TextInput.hpp>
+#include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
-#include <Geode/utils/base64.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
+#include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
-static constexpr const char* DATA_PREFIX = "GDMEDIA_V1|";
+struct GifCfg { int width = 96, frames = 20; float delay = 0.08f; bool unlock = false, autoFit = true, camFocus = true; };
 
-struct EmbeddedMediaData {
-    bool valid = false;
-    float mediaX = 300.f;
-    float mediaY = 150.f;
-    float mediaScale = 1.0f;
-    bool hasTrigger = false;
-    float trigX = 150.f;
-    float trigY = 90.f;
-    std::string base64Data;
+static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16; }
 
-    std::string serialize() const {
-        return fmt::format(
-            "{}{:.2f}|{:.2f}|{:.4f}|{}|{:.2f}|{:.2f}|{}",
-            DATA_PREFIX,
-            mediaX, mediaY, mediaScale,
-            hasTrigger ? 1 : 0,
-            trigX, trigY,
-            base64Data
-        );
-    }
+static int getRGBChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nextChan, std::string& trigStr) {
+    int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8, key = (qr << 16) | (qg << 8) | qb;
+    auto it = pal.find(key); if (it != pal.end()) return it->second;
+    int chan = (nextChan <= 950) ? nextChan++ : 10; pal[key] = chan;
+    trigStr += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (chan % 300), qr, qg, qb, chan);
+    return chan;
+}
 
-    static EmbeddedMediaData deserialize(std::string const& raw) {
-        EmbeddedMediaData out;
-        if (!raw.starts_with(DATA_PREFIX)) return out;
+static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
+    if (!ed) return;
+    std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
+    if (!f.is_open()) { Notification::create("Cannot open file!", NotificationIcon::Error)->show(); return; }
+    std::vector<unsigned char> buf(f.tellg()); f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return;
+    int* delays = nullptr; int w = 0, h = 0, n = 0, c = 0;
+    unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &delays, &w, &h, &n, &c, 4);
+    if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
+    if (!data || w <= 0 || h <= 0) { Notification::create("Invalid GIF/Image!", NotificationIcon::Error)->show(); return; }
 
-        std::string body = raw.substr(std::strlen(DATA_PREFIX));
-        std::vector<std::string> parts;
-        size_t start = 0;
-        for (int i = 0; i < 6; ++i) {
-            size_t pos = body.find('|', start);
-            if (pos == std::string::npos) return out;
-            parts.push_back(body.substr(start, pos - start));
-            start = pos + 1;
+    int outW = cfg.autoFit ? (cfg.unlock ? 150 : 96) : std::clamp(cfg.width, 8, cfg.unlock ? 400 : 140);
+    int outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
+    int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 30));
+    float baseScale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * baseScale, s917 = baseScale * 4.0f;
+    size_t stride = (size_t)w * h * 4; int nextChan = 10;
+    std::map<int, int> pal; std::string lvl; std::vector<unsigned char> row(outW * 4);
+
+    for (int i = 0; i < totalF; ++i) {
+        int fg = 100 + i; const unsigned char* ptr = data + (i * stride);
+        for (int y = 0; y < outH; ++y) {
+            int y0 = (y * h) / outH, y1 = std::max(y0 + 1, ((y + 1) * h) / outH);
+            for (int x = 0; x < outW; ++x) {
+                int x0 = (x * w) / outW, x1 = std::max(x0 + 1, ((x + 1) * w) / outW);
+                int sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
+                for (int py = y0; py < y1; ++py) for (int px = x0; px < x1; ++px) { size_t idx = ((size_t)py * w + px) * 4; sr += ptr[idx]; sg += ptr[idx + 1]; sb += ptr[idx + 2]; sa += ptr[idx + 3]; ++cnt; }
+                row[x * 4] = cnt ? sr / cnt : 0; row[x * 4 + 1] = cnt ? sg / cnt : 0; row[x * 4 + 2] = cnt ? sb / cnt : 0; row[x * 4 + 3] = cnt ? sa / cnt : 0;
+            }
+            for (int x = 0; x < outW; ) {
+                if (row[x * 4 + 3] < 100) { ++x; continue; }
+                int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
+                int chan = getRGBChan(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nextChan, lvl);
+                float px = 210.0f + (x + (run - 1) * 0.5f) * step, py = 135.0f + (outH - 1 - y) * step;
+                std::string grp = (totalF > 1) ? fmt::format(",57,{}", fg) : "";
+                lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", px, py, chan, chan, s917 * run * 1.03f, s917 * 1.04f, grp);
+                x += run;
+            }
         }
-        parts.push_back(body.substr(start));
-
-        try {
-            out.mediaX = std::stof(parts[0]);
-            out.mediaY = std::stof(parts[1]);
-            out.mediaScale = std::stof(parts[2]);
-            out.hasTrigger = (std::stoi(parts[3]) == 1);
-            out.trigX = std::stof(parts[4]);
-            out.trigY = std::stof(parts[5]);
-            out.base64Data = parts[6];
-            out.valid = true;
-        } catch (...) {
-            out.valid = false;
+        if (totalF > 1) {
+            int sg = 300 + i, pf = 100 + (i == 0 ? totalF - 1 : i - 1), ns = 300 + ((i + 1) % totalF); float cx = 120.0f + i * 20.0f;
+            if (i > 0) lvl += fmt::format("1,1049,2,30,3,{},51,{},56,0;", 300 + i * 12, fg);
+            lvl += fmt::format("1,1049,2,{:.1f},3,360,51,{},56,1,57,{},62,1,87,1;", cx, fg, sg);
+            lvl += fmt::format("1,1049,2,{:.1f},3,390,51,{},56,0,57,{},62,1,87,1;", cx, pf, sg);
+            lvl += fmt::format("1,1268,2,{:.1f},3,420,51,{},63,{:.3f},57,{},62,1,87,1;", cx, ns, cfg.delay, sg);
         }
-        return out;
     }
+    if (totalF > 1) lvl += "1,1268,2,60,3,360,51,300,63,0;";
+    if (cfg.camFocus) {
+        float midX = 210.0f + (outW * 0.5f) * step, midY = 135.0f + (outH * 0.5f) * step;
+        lvl += fmt::format("1,1765,2,{:.1f},3,{:.1f},57,499;", midX, midY);
+        lvl += "1,1913,2,60,3,300,10,0.4,371,1.65,85,1;1,1914,2,60,3,330,10,0.4,51,499,85,1;";
+        lvl += "1,1595,2,60,3,270,51,500,82,1;1,1913,2,90,3,300,10,0.4,371,1.0,85,1,57,500,62,1;1,1914,2,90,3,330,10,0.4,111,1,57,500,62,1;";
+    }
+    if (delays) stbi_image_free(delays); stbi_image_free(data);
+    ed->createObjectsFromString(lvl, true, true); ed->updateOptions();
+    Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totalF), NotificationIcon::Success)->show();
+}
+
+class GifPopup : public geode::Popup {
+protected:
+    TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_cam = nullptr;
+    bool init() {
+        if (!Popup::init(370.0f, 240.0f)) return false;
+        this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
+        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
+        row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
+        auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
+        auto tog = [&](const char* t, float x, float y, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f); o->toggle(on); o->setPosition({ x, y }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + y }); m_mainLayer->addChild(l); };
+        tog("Auto-Fit", -135, 10, true, m_fit); tog("Unlock Limits", 15, 10, false, m_unl); tog("Cam Zoom (Jump Exit)", -135, -24, true, m_cam);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ 0, -72 }); m->addChild(btn); return true;
+    }
+    void onPick(CCObject*) {
+        GifCfg cfg; cfg.autoFit = m_fit && m_fit->isToggled(); cfg.unlock = m_unl && m_unl->isToggled(); cfg.camFocus = m_cam && m_cam->isToggled();
+        int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str());
+        cfg.width = cfg.unlock ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96); cfg.frames = cfg.unlock ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
+        utils::file::FilePickOptions opts; opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } }; this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); });
+    }
+public:
+    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
-CCNode* createNodeFromBase64(std::string const& b64, std::string const& cacheKey) {
-    CCSprite* sprite = nullptr;
-
-    if (!b64.empty()) {
-        auto decoded = base64::decode(b64);
-        if (decoded.isOk()) {
-            auto bytes = decoded.unwrap();
-            auto tempDir = Mod::get()->getSaveDir() / "level_cache";
-            std::error_code ec;
-            std::filesystem::create_directories(tempDir, ec);
-
-            auto tempFile = tempDir / fmt::format("{}.bin", cacheKey);
-            std::ofstream out(tempFile, std::ios::binary);
-            if (out.is_open()) {
-                out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                out.close();
-
-                std::string pathStr = tempFile.string();
-                CCTextureCache::sharedTextureCache()->removeTextureForKey(pathStr.c_str());
-                sprite = CCSprite::create(pathStr.c_str());
-            }
-        }
-    }
-
-    if (!sprite) {
-        sprite = CCSprite::create("GJ_button_01.png");
-        if (!sprite) sprite = CCSprite::create();
-    }
-
-    sprite->setID("embedded-media-node"_spr);
-    return sprite;
-}
-
-TextGameObject* findDataObject(GJBaseGameLayer* layer) {
-    if (!layer || !layer->m_objects) return nullptr;
-    for (auto* obj : CCArrayExt<GameObject*>(layer->m_objects)) {
-        if (obj && obj->m_objectID == 914) {
-            if (auto* textObj = typeinfo_cast<TextGameObject*>(obj)) {
-                if (std::string(textObj->m_text).starts_with(DATA_PREFIX)) {
-                    return textObj;
-                }
-            }
-        }
-    }
-    return nullptr;
-}
-
-class $modify(MediaEditorUI, EditorUI) {
-    struct Fields {
-        bool m_editingMedia = false;
-        bool m_fillMode = false;
-        bool m_dragging = false;
-        bool m_wasPinching = false;
-        CCNode* m_mediaNode = nullptr;
-        CCDrawNode* m_linkLine = nullptr;
-        ButtonSprite* m_editBtnSprite = nullptr;
-        EmbeddedMediaData m_data;
-        CCPoint m_lastTouchWorld = CCPointZero;
-        float m_initialPinchDist = 0.f;
-        float m_initialPinchScale = 1.f;
-    };
-
-    bool init(LevelEditorLayer* editorLayer) {
-        if (!EditorUI::init(editorLayer)) return false;
-
-        if (auto* existingObj = findDataObject(editorLayer)) {
-            m_fields->m_data = EmbeddedMediaData::deserialize(existingObj->m_text);
-        }
-
-        auto media = createNodeFromBase64(m_fields->m_data.base64Data, "editor_preview");
-        media->setPosition({ m_fields->m_data.mediaX, m_fields->m_data.mediaY });
-        media->setScale(m_fields->m_data.mediaScale);
-        media->setZOrder(-5);
-        editorLayer->m_objectLayer->addChild(media);
-        m_fields->m_mediaNode = media;
-
-        auto line = CCDrawNode::create();
-        line->setZOrder(10);
-        editorLayer->m_objectLayer->addChild(line);
-        m_fields->m_linkLine = line;
-        this->redrawTriggerLink();
-
-        auto winSize = CCDirector::sharedDirector()->getWinSize();
-        auto menu = CCMenu::create();
-        menu->setPosition({ 42.f, winSize.height / 2.f });
-        menu->setID("media-editor-menu"_spr);
-
-        auto addBtn = [&](const char* label, const char* bg, float yOffset, SEL_MenuHandler cb) -> ButtonSprite* {
-            auto spr = ButtonSprite::create(label, "goldFont.fnt", bg, 0.45f);
-            auto btn = CCMenuItemSpriteExtra::create(spr, this, cb);
-            btn->setPosition({ 0.f, yOffset });
-            menu->addChild(btn);
-            return spr;
-        };
-
-        addBtn("Import",   "GJ_button_03.png",  82.f, menu_selector(MediaEditorUI::onImportMedia));
-        m_fields->m_editBtnSprite = addBtn("Move: OFF", "GJ_button_04.png", 49.f, menu_selector(MediaEditorUI::onToggleEdit));
-        addBtn("Size +",   "GJ_button_01.png",  16.f, menu_selector(MediaEditorUI::onMediaGrow));
-        addBtn("Size -",   "GJ_button_01.png", -16.f, menu_selector(MediaEditorUI::onMediaShrink));
-        addBtn("Fit Cam",  "GJ_button_02.png", -49.f, menu_selector(MediaEditorUI::onFitToCamera));
-        addBtn("Trigger",  "GJ_button_05.png", -82.f, menu_selector(MediaEditorUI::onPlaceTriggerBlock));
-
-        this->addChild(menu);
-        return true;
-    }
-
-    void syncDataToLevel() {
-        if (!m_editorLayer) return;
-        m_fields->m_data.valid = true;
-
-        auto* dataObj = findDataObject(m_editorLayer);
-        if (!dataObj) {
-            auto* obj = m_editorLayer->createObject(914, { -500.f, -500.f }, false);
-            dataObj = typeinfo_cast<TextGameObject*>(obj);
-            if (dataObj) {
-                dataObj->setVisible(false);
-                dataObj->setScale(0.01f);
-            }
-        }
-
-        if (dataObj) {
-            dataObj->updateTextObject(m_fields->m_data.serialize(), false);
-        }
-    }
-
-    void redrawTriggerLink() {
-        if (!m_fields->m_linkLine || !m_fields->m_mediaNode) return;
-        m_fields->m_linkLine->clear();
-        if (m_fields->m_data.hasTrigger) {
-            m_fields->m_linkLine->drawSegment(
-                { m_fields->m_data.trigX, m_fields->m_data.trigY },
-                m_fields->m_mediaNode->getPosition(),
-                1.5f,
-                { 0.f, 1.f, 0.7f, 0.55f }
-            );
-        }
-    }
-
-    void reloadMediaNode() {
-        if (!m_editorLayer || !m_editorLayer->m_objectLayer) return;
-        if (m_fields->m_mediaNode) {
-            m_fields->m_mediaNode->removeFromParent();
-        }
-        auto media = createNodeFromBase64(m_fields->m_data.base64Data, "editor_preview");
-        media->setPosition({ m_fields->m_data.mediaX, m_fields->m_data.mediaY });
-        media->setScale(m_fields->m_data.mediaScale);
-        media->setZOrder(-5);
-        m_editorLayer->m_objectLayer->addChild(media);
-        m_fields->m_mediaNode = media;
-        this->redrawTriggerLink();
-    }
-
-    void onImportMedia(CCObject*) {
-        file::FilePickOptions options;
-        options.filters = {
-            { "GIFs & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } }
-        };
-
-        async::spawn(
-            file::pick(file::PickMode::OpenFile, options),
-            [self = WeakRef(this)](Result<std::optional<std::filesystem::path>> res) {
-                if (!res.isOk()) return;
-                auto optPath = res.unwrap();
-                if (!optPath.has_value()) return;
-
-                auto pickedPath = optPath.value();
-                std::ifstream file(pickedPath, std::ios::binary | std::ios::ate);
-                if (!file.is_open()) return;
-
-                std::streamsize size = file.tellg();
-                if (size <= 0 || size > 120 * 1024) {
-                    Notification::create("Keep file under 120 KB so level can upload!", NotificationIcon::Error)->show();
-                    return;
-                }
-
-                file.seekg(0, std::ios::beg);
-                std::vector<uint8_t> buffer(size);
-                if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) return;
-
-                std::string encoded = base64::encode(buffer);
-
-                if (auto ui = self.lock()) {
-                    ui->m_fields->m_data.base64Data = encoded;
-                    ui->reloadMediaNode();
-                    ui->syncDataToLevel();
-                    Notification::create("Embedded into level! Ready to upload.", NotificationIcon::Success)->show();
-                }
-            }
-        );
-    }
-
-    void onToggleEdit(CCObject*) {
-        m_fields->m_editingMedia = !m_fields->m_editingMedia;
-        if (m_fields->m_editBtnSprite) {
-            m_fields->m_editBtnSprite->setString(m_fields->m_editingMedia ? "Move: ON" : "Move: OFF");
-        }
-        Notification::create(
-            m_fields->m_editingMedia ? "Move ON: Drag/Pinch moves image (Camera locked)" : "Move OFF: Normal editor camera",
-            NotificationIcon::Info
-        )->show();
-    }
-
-    void onMediaGrow(CCObject*) {
-        if (!m_fields->m_mediaNode) return;
+class $modify(GifEditorUI, EditorUI) {
+    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
