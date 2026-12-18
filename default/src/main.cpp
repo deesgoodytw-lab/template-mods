@@ -4,6 +4,7 @@
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
 #include <algorithm>
 #include <cmath>
@@ -70,12 +71,13 @@ static void importGif(LevelEditorLayer* ed, const std::filesystem::path& path, c
     Notification::create(fmt::format("Imported {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
 }
 
-class GifPopup : public geode::Popup<> {
+class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr;
     CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr;
 
-    bool setup() override {
+    bool init() {
+        if (!Popup::init(360.0f, 240.0f)) return false;
         this->setTitle("GIF & Image Importer");
         auto sz = m_mainLayer->getContentSize();
         auto addRow = [&](const char* txt, const char* def, float y, TextInput*& out) {
@@ -120,15 +122,17 @@ protected:
         opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } };
         this->onClose(nullptr);
 
-        utils::file::pick(utils::file::PickMode::OpenFile, opts).listen([cfg](auto res) {
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
             if (!res.isOk()) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
-            if (auto* ed = LevelEditorLayer::get()) importGif(ed, res.unwrap(), cfg);
+            auto opt = res.unwrap();
+            if (!opt) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
+            if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
         });
     }
 public:
     static GifPopup* create() {
         auto r = new GifPopup();
-        if (r && r->initAnchored(360.0f, 240.0f)) { r->autorelease(); return r; }
+        if (r && r->init()) { r->autorelease(); return r; }
         CC_SAFE_DELETE(r); return nullptr;
     }
 };
