@@ -1,7 +1,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include <Geode/Geode.hpp>
-#include <Geode/modify/EditorPauseLayer.hpp>
+#include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/async.hpp>
@@ -9,15 +9,37 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <vector>
 
 using namespace geode::prelude;
 
 struct GifCfg {
     int width = 32, frames = 20;
-    float delay = 0.08f, scale = 0.25f;
+    float delay = 0.08f, scale = 0.5f;
     bool unlock = false, nativeRes = false;
 };
+
+static int getOrCreateColorChannel(LevelEditorLayer* ed, unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& palette, int& nextChan) {
+    // Quantize slightly (to nearest 8) so 250 GD color channels cover full images cleanly
+    int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8;
+    int key = (qr << 16) | (qg << 8) | qb;
+    auto it = palette.find(key);
+    if (it != palette.end()) return it->second;
+
+    int chan = (nextChan <= 250) ? nextChan++ : 1;
+    palette[key] = chan;
+
+    if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) {
+        if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(chan)) {
+            ca->m_fromColor = { (unsigned char)qr, (unsigned char)qg, (unsigned char)qb };
+            ca->m_toColor = { (unsigned char)qr, (unsigned char)qg, (unsigned char)qb };
+            ca->m_fromOpacity = 1.0f;
+            ca->m_toOpacity = 1.0f;
+        }
+    }
+    return chan;
+}
 
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
@@ -40,6 +62,9 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     size_t stride = (size_t)w * h * 4;
     int placed = 0;
 
+    std::map<int, int> palette;
+    int nextChan = 10; // Start at color channel 10 so player/BG colors aren't overwritten
+
     for (int i = 0; i < totalF; ++i) {
         int grp = 100 + i;
         const unsigned char* ptr = data + (i * stride);
@@ -49,26 +74,40 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 int sx = cfg.nativeRes ? x : std::min(w - 1, (int)(((float)x / outW) * w));
                 size_t idx = ((size_t)sy * w + sx) * 4;
                 if (ptr[idx + 3] < 100) continue;
-                if (auto* obj = ed->createObject(917, { 360.0f + x * step, 165.0f + (outH - 1 - y) * step }, false)) {
+
+                int chan = getOrCreateColorChannel(ed, ptr[idx], ptr[idx + 1], ptr[idx + 2], palette, nextChan);
+
+                // Object 917 is a tintable square block
+                if (auto* obj = ed->createObject(917, { 300.0f + x * step, 195.0f + (outH - 1 - y) * step }, false)) {
                     obj->setScale(cfg.scale);
                     obj->m_zLayer = ZLayer::B2;
-                    obj->setColor({ ptr[idx], ptr[idx + 1], ptr[idx + 2] });
+                    if (obj->m_baseColor) obj->m_baseColor->m_colorID = chan;
                     if (totalF > 1) obj->addToGroup(grp);
                     ++placed;
                 }
             }
         }
         if (totalF > 1 && i > 0) {
-            float tx = 300.0f + (i * cfg.delay * 311.58f);
-            if (auto* t1 = static_cast<EffectGameObject*>(ed->createObject(1049, { 150.0f, 300.0f + i * 15.0f }, false))) { t1->m_targetGroupID = grp; t1->m_activateGroup = false; }
-            if (auto* t2 = static_cast<EffectGameObject*>(ed->createObject(1049, { tx, 360.0f }, false))) { t2->m_targetGroupID = grp; t2->m_activateGroup = true; }
-            if (auto* t3 = static_cast<EffectGameObject*>(ed->createObject(1049, { tx, 390.0f }, false))) { t3->m_targetGroupID = grp - 1; t3->m_activateGroup = false; }
+            // Place Toggle triggers right along the player's X timeline starting at X = 90
+            float tx = 90.0f + (i * cfg.delay * 311.58f);
+            if (auto* t1 = static_cast<EffectGameObject*>(ed->createObject(1049, { 30.0f, 135.0f + i * 10.0f }, false))) {
+                t1->m_targetGroupID = grp;
+                t1->m_activateGroup = false;
+            }
+            if (auto* t2 = static_cast<EffectGameObject*>(ed->createObject(1049, { tx, 135.0f }, false))) {
+                t2->m_targetGroupID = grp;
+                t2->m_activateGroup = true;
+            }
+            if (auto* t3 = static_cast<EffectGameObject*>(ed->createObject(1049, { tx, 165.0f }, false))) {
+                t3->m_targetGroupID = grp - 1;
+                t3->m_activateGroup = false;
+            }
         }
     }
     if (delays) stbi_image_free(delays);
     stbi_image_free(data);
     ed->updateOptions();
-    Notification::create(fmt::format("Imported {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
+    Notification::create(fmt::format("Imported {}x{} ({} frames, {} colors)!", outW, outH, totalF, (int)palette.size()), NotificationIcon::Success)->show();
 }
 
 class GifPopup : public geode::Popup {
@@ -137,12 +176,16 @@ public:
     }
 };
 
-class $modify(GifPause, EditorPauseLayer) {
+class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) {
-        if (!EditorPauseLayer::init(ed)) return false;
+        if (!EditorUI::init(ed)) return false;
         auto sz = CCDirector::sharedDirector()->getWinSize();
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GIF Import", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPause::onOpen));
-        auto m = CCMenu::create(); m->setPosition({ sz.width / 2, 45.0f }); m->addChild(btn); this->addChild(m, 10);
+        auto spr = CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small);
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(GifEditorUI::onOpen));
+        auto m = CCMenu::create();
+        m->setPosition({ 185.0f, sz.height - 25.0f });
+        m->addChild(btn);
+        this->addChild(m, 10);
         return true;
     }
     void onOpen(CCObject*) { GifPopup::create()->show(); }
