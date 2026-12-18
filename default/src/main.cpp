@@ -25,37 +25,29 @@ static int getColorChan(LevelEditorLayer* ed, unsigned char r, unsigned char g, 
     int key = (qr << 16) | (qg << 8) | qb;
     auto it = pal.find(key);
     if (it != pal.end()) return it->second;
-
     int chan = (nextChan <= 950) ? nextChan++ : 10;
     pal[key] = chan;
-
     if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) {
         if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(chan)) {
             ca->m_fromColor = { (unsigned char)qr, (unsigned char)qg, (unsigned char)qb };
             ca->m_toColor = { (unsigned char)qr, (unsigned char)qg, (unsigned char)qb };
-            ca->m_fromOpacity = 1.0f;
-            ca->m_toOpacity = 1.0f;
+            ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f;
         }
     }
     return chan;
 }
 
-static void setupSpawnTrigger(EffectGameObject* trig, int targetGrp, float delay, int selfGrp) {
-    if (!trig) return;
-    trig->m_targetGroupID = targetGrp;
-    trig->m_spawnDelay = delay;
-    trig->m_isSpawnTriggered = true;
-    trig->m_isMultiTriggered = true;
-    trig->addToGroup(selfGrp);
+static void setupSpawn(EffectGameObject* t, int grp, float delay, int self) {
+    if (!t) return;
+    t->m_targetGroupID = grp; t->m_spawnDelay = delay;
+    t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; t->addToGroup(self);
 }
 
-static void setupToggleTrigger(EffectGameObject* trig, int targetGrp, bool activate, int selfGrp) {
-    if (!trig) return;
-    trig->m_targetGroupID = targetGrp;
-    trig->m_activateGroup = activate;
-    trig->m_isSpawnTriggered = true;
-    trig->m_isMultiTriggered = true;
-    if (selfGrp > 0) trig->addToGroup(selfGrp);
+static void setupToggle(EffectGameObject* t, int grp, bool on, int self) {
+    if (!t) return;
+    t->m_targetGroupID = grp; t->m_activateGroup = on;
+    t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true;
+    if (self > 0) t->addToGroup(self);
 }
 
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
@@ -74,7 +66,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
 
     int outW = w, outH = h;
     if (cfg.autoFit && !cfg.nativeRes) {
-        // Auto-calculate ideal pixel grid (e.g., 48 px wide on mobile, 96 px wide if unlocked)
         outW = cfg.unlock ? 96 : 48;
         outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
     } else if (!cfg.nativeRes) {
@@ -83,74 +74,49 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     }
 
     int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 45));
-    // Slight overlap (28.5 instead of 30.0) eliminates all gaps between pixel blocks
     float step = 28.5f * cfg.scale;
     size_t stride = (size_t)w * h * 4;
-    int placed = 0;
-
+    int placed = 0, nextChan = 10;
     std::map<int, int> pal;
-    int nextChan = 10;
-
-    // Group IDs:
-    // Frame visuals: 100 .. 100 + totalF - 1
-    // Frame loop steps: 300 .. 300 + totalF - 1
-    int baseFrameGrp = 100;
-    int baseStepGrp = 300;
 
     for (int i = 0; i < totalF; ++i) {
-        int frameGrp = baseFrameGrp + i;
+        int frameGrp = 100 + i;
         const unsigned char* ptr = data + (i * stride);
-
         for (int y = 0; y < outH; ++y) {
             int sy = cfg.nativeRes ? y : std::min(h - 1, (int)(((float)y / outH) * h));
             for (int x = 0; x < outW; ++x) {
                 int sx = cfg.nativeRes ? x : std::min(w - 1, (int)(((float)x / outW) * w));
                 size_t idx = ((size_t)sy * w + sx) * 4;
                 if (ptr[idx + 3] < 100) continue;
-
                 int chan = getColorChan(ed, ptr[idx], ptr[idx + 1], ptr[idx + 2], pal, nextChan);
-
-                // Object 211 is a solid filled square block
                 if (auto* obj = ed->createObject(211, { 240.0f + x * step, 150.0f + (outH - 1 - y) * step }, false)) {
-                    obj->setScale(cfg.scale);
-                    obj->m_zLayer = ZLayer::B2;
+                    obj->setScale(cfg.scale); obj->m_zLayer = ZLayer::B2;
                     if (obj->m_baseColor) obj->m_baseColor->m_colorID = chan;
                     if (totalF > 1) obj->addToGroup(frameGrp);
                     ++placed;
                 }
             }
         }
-
-        // Build Infinite Spawn-Trigger Animation Loop
         if (totalF > 1) {
-            int stepGrp = baseStepGrp + i;
-            int prevFrameGrp = baseFrameGrp + ((i == 0) ? (totalF - 1) : (i - 1));
-            int nextStepGrp = baseStepGrp + ((i + 1) % totalF);
+            int stepGrp = 300 + i;
+            int prevFrame = 100 + ((i == 0) ? (totalF - 1) : (i - 1));
+            int nextStep = 300 + ((i + 1) % totalF);
             float colX = 120.0f + (i * 20.0f);
-
-            // 1. Hide frames 1..N-1 right at level start (X = 30, non-spawn triggered)
             if (i > 0) {
-                if (auto* initHide = static_cast<EffectGameObject*>(ed->createObject(1049, { 30.0f, 300.0f + i * 12.0f }, false))) {
-                    initHide->m_targetGroupID = frameGrp;
-                    initHide->m_activateGroup = false;
+                if (auto* initH = static_cast<EffectGameObject*>(ed->createObject(1049, { 30.0f, 300.0f + i * 12.0f }, false))) {
+                    initH->m_targetGroupID = frameGrp; initH->m_activateGroup = false;
                 }
             }
-
-            // 2. When stepGrp fires: show current frame, hide previous frame, and spawn next step after delay!
-            setupToggleTrigger(static_cast<EffectGameObject*>(ed->createObject(1049, { colX, 360.0f }, false)), frameGrp, true, stepGrp);
-            setupToggleTrigger(static_cast<EffectGameObject*>(ed->createObject(1049, { colX, 390.0f }, false)), prevFrameGrp, false, stepGrp);
-            setupSpawnTrigger(static_cast<EffectGameObject*>(ed->createObject(1268, { colX, 420.0f }, false)), nextStepGrp, cfg.delay, stepGrp);
+            setupToggle(static_cast<EffectGameObject*>(ed->createObject(1049, { colX, 360.0f }, false)), frameGrp, true, stepGrp);
+            setupToggle(static_cast<EffectGameObject*>(ed->createObject(1049, { colX, 390.0f }, false)), prevFrame, false, stepGrp);
+            setupSpawn(static_cast<EffectGameObject*>(ed->createObject(1268, { colX, 420.0f }, false)), nextStep, cfg.delay, stepGrp);
         }
     }
-
-    // Kick off infinite loop at X = 60 by spawning Step 0 (Group 300)
     if (totalF > 1) {
-        if (auto* starter = static_cast<EffectGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) {
-            starter->m_targetGroupID = baseStepGrp;
-            starter->m_spawnDelay = 0.0f;
+        if (auto* st = static_cast<EffectGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) {
+            st->m_targetGroupID = 300; st->m_spawnDelay = 0.0f;
         }
     }
-
     if (delays) stbi_image_free(delays);
     stbi_image_free(data);
     ed->updateOptions();
@@ -176,28 +142,16 @@ protected:
         addRow("Max Frames:", "24", sz.height - 82, m_f);
         addRow("FPS Speed:", "12", sz.height - 114, m_fps);
 
-        auto menu = CCMenu::create();
-        menu->setPosition({ sz.width / 2, sz.height / 2 });
-        m_mainLayer->addChild(menu);
-
-        // Toggle 1: Auto-Fit Pixels (Checked by default)
-        m_fit = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f);
-        m_fit->toggle(true);
-        m_fit->setPosition({ -145, -24 }); menu->addChild(m_fit);
-        auto l0 = CCLabelBMFont::create("Auto-Fit Pixels", "bigFont.fnt");
-        l0->setScale(0.25f); l0->setAnchorPoint({ 0, 0.5f }); l0->setPosition({ sz.width / 2 - 128, sz.height / 2 - 24 }); m_mainLayer->addChild(l0);
-
-        // Toggle 2: Unlock Limits (PC)
-        m_unl = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f);
-        m_unl->setPosition({ -25, -24 }); menu->addChild(m_unl);
-        auto l1 = CCLabelBMFont::create("Unlock Limits", "bigFont.fnt");
-        l1->setScale(0.25f); l1->setAnchorPoint({ 0, 0.5f }); l1->setPosition({ sz.width / 2 - 8, sz.height / 2 - 24 }); m_mainLayer->addChild(l1);
-
-        // Toggle 3: Native Res
-        m_nat = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f);
-        m_nat->setPosition({ 85, -24 }); menu->addChild(m_nat);
-        auto l2 = CCLabelBMFont::create("Native Res", "bigFont.fnt");
-        l2->setScale(0.25f); l2->setAnchorPoint({ 0, 0.5f }); l2->setPosition({ sz.width / 2 + 102, sz.height / 2 - 24 }); m_mainLayer->addChild(l2);
+        auto menu = CCMenu::create(); menu->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(menu);
+        auto addTog = [&](const char* txt, float x, float lx, bool on, CCMenuItemToggler*& out) {
+            out = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f);
+            out->toggle(on); out->setPosition({ x, -24 }); menu->addChild(out);
+            auto l = CCLabelBMFont::create(txt, "bigFont.fnt");
+            l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + lx, sz.height / 2 - 24 }); m_mainLayer->addChild(l);
+        };
+        addTog("Auto-Fit Pixels", -145, -128, true, m_fit);
+        addTog("Unlock Limits", -25, -8, false, m_unl);
+        addTog("Native Res", 85, 102, false, m_nat);
 
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
         btn->setPosition({ 0, -82 }); menu->addChild(btn);
@@ -215,3 +169,32 @@ protected:
         cfg.delay = 1.0f / (float)(fps >= 1 && fps <= 60 ? fps : 12);
 
         utils::file::FilePickOptions opts;
+        opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } };
+        this->onClose(nullptr);
+
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
+            if (!res.isOk()) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
+            auto opt = res.unwrap();
+            if (!opt) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
+            if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
+        });
+    }
+public:
+    static GifPopup* create() {
+        auto r = new GifPopup();
+        if (r && r->init()) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r); return nullptr;
+    }
+};
+
+class $modify(GifEditorUI, EditorUI) {
+    bool init(LevelEditorLayer* ed) {
+        if (!EditorUI::init(ed)) return false;
+        auto sz = CCDirector::sharedDirector()->getWinSize();
+        auto spr = CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small);
+        auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(GifEditorUI::onOpen));
+        auto m = CCMenu::create(); m->setPosition({ 185.0f, sz.height - 25.0f }); m->addChild(btn); this->addChild(m, 10);
+        return true;
+    }
+    void onOpen(CCObject*) { GifPopup::create()->show(); }
+};
