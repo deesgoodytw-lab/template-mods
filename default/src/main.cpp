@@ -27,17 +27,9 @@ static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) 
     return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f), cmax - 1.0f, false, false };
 }
 
-static bool sameCol(const unsigned char* a, const unsigned char* b) {
-    return std::abs((int)a[0] - b[0]) <= 12 && std::abs((int)a[1] - b[1]) <= 12 && std::abs((int)a[2] - b[2]) <= 12;
-}
-
-static void setSpawn(GameObject* o, int g, float d, int s) {
-    if (auto* t = static_cast<SpawnTriggerGameObject*>(o)) { t->m_targetGroupID = g; t->m_spawnDelay = d; t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; if (s > 0) t->addToGroup(s); }
-}
-
-static void setTog(GameObject* o, int g, bool on, int s) {
-    if (auto* t = static_cast<EffectGameObject*>(o)) { t->m_targetGroupID = g; t->m_activateGroup = on; t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; if (s > 0) t->addToGroup(s); }
-}
+static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 12 && std::abs((int)a[1] - b[1]) <= 12 && std::abs((int)a[2] - b[2]) <= 12; }
+static void setSpawn(GameObject* o, int g, float d, int s) { if (auto* t = static_cast<SpawnTriggerGameObject*>(o)) { t->m_targetGroupID = g; t->m_spawnDelay = d; t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; if (s > 0) t->addToGroup(s); } }
+static void setTog(GameObject* o, int g, bool on, int s) { if (auto* t = static_cast<EffectGameObject*>(o)) { t->m_targetGroupID = g; t->m_activateGroup = on; t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; if (s > 0) t->addToGroup(s); } }
 
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
@@ -106,16 +98,10 @@ protected:
         if (!Popup::init(370.0f, 255.0f)) return false;
         this->setTitle("GIF & Image Importer (Color)");
         auto sz = m_mainLayer->getContentSize();
-        auto row = [&](const char* t, const char* d, float y, TextInput*& o) {
-            auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.32f); l->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(l);
-            o = TextInput::create(90.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + 75, y }); m_mainLayer->addChild(o);
-        };
+        auto row = [&](const char* t, const char* d, float y, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.32f); l->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(l); o = TextInput::create(90.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + 75, y }); m_mainLayer->addChild(o); };
         row("Custom Width (px):", "128", sz.height - 50, m_w); row("Max Frames:", "20", sz.height - 82, m_f); row("FPS Speed:", "12", sz.height - 114, m_fps);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto tog = [&](const char* t, float x, float lx, bool on, CCMenuItemToggler*& o) {
-            o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f); o->toggle(on); o->setPosition({ x, -24 }); m->addChild(o);
-            auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + lx, sz.height / 2 - 24 }); m_mainLayer->addChild(l);
-        };
+        auto tog = [&](const char* t, float x, float lx, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.6f); o->toggle(on); o->setPosition({ x, -24 }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + lx, sz.height / 2 - 24 }); m_mainLayer->addChild(l); };
         tog("Smooth Auto-Fit", -145, -128, true, m_fit); tog("Unlock Limits", -25, -8, false, m_unl); tog("Native Res", 85, 102, false, m_nat);
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
         btn->setPosition({ 0, -82 }); m->addChild(btn); return true;
@@ -123,20 +109,15 @@ protected:
     void onPick(CCObject*) {
         GifCfg cfg; cfg.autoFit = m_fit && m_fit->isToggled(); cfg.unlock = m_unl && m_unl->isToggled(); cfg.nativeRes = m_nat && m_nat->isToggled();
         int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()), fps = std::atoi(m_fps->getString().c_str());
-        cfg.width = cfg.unlock ? (w >= 4 ? w : 180) : (w >= 8 && w <= 160 ? w : 128);
-        cfg.frames = cfg.unlock ? (f >= 1 ? f : 120) : (f >= 1 && f <= 35 ? f : 20);
-        cfg.delay = 1.0f / (float)(fps >= 1 && fps <= 60 ? fps : 12);
+        cfg.width = cfg.unlock ? (w >= 4 ? w : 180) : (w >= 8 && w <= 160 ? w : 128); cfg.frames = cfg.unlock ? (f >= 1 ? f : 120) : (f >= 1 && f <= 35 ? f : 20); cfg.delay = 1.0f / (float)(fps >= 1 && fps <= 60 ? fps : 12);
         utils::file::FilePickOptions opts; opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } }; this->onClose(nullptr);
-        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
-            if (!res.isOk()) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
-            auto opt = res.unwrap(); if (!opt) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
-            if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
-        });
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); });
     }
 public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
 class $modify(GifEditorUI, EditorUI) {
-    bool init(LevelEditorLayer* ed) {
-        if (!EditorUI::init(ed)) return false;
+    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
