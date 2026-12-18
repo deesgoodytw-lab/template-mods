@@ -1,6 +1,5 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
-
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorPauseLayer.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -13,223 +12,134 @@
 
 using namespace geode::prelude;
 
-struct GifImportSettings {
-    int targetWidth = 32;
-    int maxFrames = 24;
-    float frameDelay = 0.08f;
-    float pixelScale = 0.25f;
-    int startGroup = 100;
-    bool unlockLimits = false;
-    bool fullNativeRes = false;
+struct GifCfg {
+    int width = 32, frames = 20;
+    float delay = 0.08f, scale = 0.25f;
+    bool unlock = false, nativeRes = false;
 };
 
-static void importGifToEditor(LevelEditorLayer* editor, const std::filesystem::path& filePath, const GifImportSettings& settings) {
-    if (!editor) return;
-
-    std::ifstream file(filePath, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        Notification::create("Could not open selected file!", NotificationIcon::Error)->show();
-        return;
-    }
-
-    std::streamsize fileSize = file.tellg();
-    file.seekg(0, std::ios::beg);
-    std::vector<unsigned char> buffer(fileSize);
-    if (!file.read(reinterpret_cast<char*>(buffer.data()), fileSize)) {
-        Notification::create("Failed to read GIF data!", NotificationIcon::Error)->show();
-        return;
-    }
+static void importGif(LevelEditorLayer* ed, const std::filesystem::path& path, const GifCfg& cfg) {
+    if (!ed) return;
+    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    if (!f.is_open()) { Notification::create("Cannot open file!", NotificationIcon::Error)->show(); return; }
+    std::vector<unsigned char> buf(f.tellg());
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return;
 
     int* delays = nullptr;
-    int width = 0, height = 0, frames = 0, comp = 0;
+    int w = 0, h = 0, n = 0, c = 0;
+    unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &delays, &w, &h, &n, &c, 4);
+    if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
+    if (!data || w <= 0 || h <= 0) { Notification::create("Invalid GIF/Image!", NotificationIcon::Error)->show(); return; }
 
-    unsigned char* data = stbi_load_gif_from_memory(buffer.data(), static_cast<int>(buffer.size()), &delays, &width, &height, &frames, &comp, 4);
-    if (!data) {
-        data = stbi_load_from_memory(buffer.data(), static_cast<int>(buffer.size()), &width, &height, &comp, 4);
-        frames = 1;
-    }
+    int outW = cfg.nativeRes ? w : std::clamp(cfg.width, 8, cfg.unlock ? 512 : 64);
+    int outH = cfg.nativeRes ? h : std::max(1, (int)std::round((float)h * ((float)outW / w)));
+    int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 40));
+    float step = 30.0f * cfg.scale;
+    size_t stride = (size_t)w * h * 4;
+    int placed = 0;
 
-    if (!data || width <= 0 || height <= 0) {
-        Notification::create("Unsupported or corrupted GIF/Image!", NotificationIcon::Error)->show();
-        return;
-    }
-
-    int outW = width;
-    int outH = height;
-
-    if (!settings.fullNativeRes) {
-        int maxAllowedW = settings.unlockLimits ? 512 : 64;
-        outW = std::clamp(settings.targetWidth, 8, maxAllowedW);
-        outH = std::max(1, static_cast<int>(std::round(static_cast<float>(height) * (static_cast<float>(outW) / width))));
-    }
-
-    int framesToBuild = settings.unlockLimits ? frames : std::min(frames, std::clamp(settings.maxFrames, 1, 40));
-    float startX = 360.0f;
-    float startY = 165.0f;
-    float spacing = 30.0f * settings.pixelScale;
-    size_t frameStride = static_cast<size_t>(width) * height * 4;
-    int totalObjectsPlaced = 0;
-
-    for (int f = 0; f < framesToBuild; ++f) {
-        int frameGroup = settings.startGroup + f;
-        const unsigned char* framePtr = data + (f * frameStride);
-
+    for (int i = 0; i < totalF; ++i) {
+        int grp = 100 + i;
+        const unsigned char* ptr = data + (i * stride);
         for (int y = 0; y < outH; ++y) {
-            int srcY = settings.fullNativeRes ? y : std::min(height - 1, static_cast<int>((static_cast<float>(y) / outH) * height));
+            int sy = cfg.nativeRes ? y : std::min(h - 1, (int)(((float)y / outH) * h));
             for (int x = 0; x < outW; ++x) {
-                int srcX = settings.fullNativeRes ? x : std::min(width - 1, static_cast<int>((static_cast<float>(x) / outW) * width));
-                size_t idx = (static_cast<size_t>(srcY) * width + srcX) * 4;
-
-                unsigned char r = framePtr[idx + 0];
-                unsigned char g = framePtr[idx + 1];
-                unsigned char b = framePtr[idx + 2];
-                unsigned char a = framePtr[idx + 3];
-                if (a < 100) continue;
-
-                float posX = startX + (x * spacing);
-                float posY = startY + ((outH - 1 - y) * spacing);
-
-                if (auto* pixelObj = editor->createObject(917, { posX, posY }, false)) {
-                    pixelObj->setScale(settings.pixelScale);
-                    pixelObj->m_zLayer = ZLayer::B2;
-                    pixelObj->setColor({ r, g, b });
-                    if (framesToBuild > 1) pixelObj->addToGroup(frameGroup);
-                    ++totalObjectsPlaced;
+                int sx = cfg.nativeRes ? x : std::min(w - 1, (int)(((float)x / outW) * w));
+                size_t idx = ((size_t)sy * w + sx) * 4;
+                if (ptr[idx + 3] < 100) continue;
+                if (auto* obj = ed->createObject(917, { 360.0f + x * step, 165.0f + (outH - 1 - y) * step }, false)) {
+                    obj->setScale(cfg.scale);
+                    obj->m_zLayer = ZLayer::B2;
+                    obj->setColor({ ptr[idx], ptr[idx + 1], ptr[idx + 2] });
+                    if (totalF > 1) obj->addToGroup(grp);
+                    ++placed;
                 }
             }
         }
-
-        if (framesToBuild > 1 && f > 0) {
-            float triggerX = 300.0f + ((f * settings.frameDelay) * 311.58f);
-            if (auto* initHide = static_cast<EffectGameObject*>(editor->createObject(1049, { 150.0f, 300.0f + (f * 15.0f) }, false))) {
-                initHide->m_targetGroupID = frameGroup;
-                initHide->m_activateGroup = false;
-            }
-            if (auto* showTrig = static_cast<EffectGameObject*>(editor->createObject(1049, { triggerX, 360.0f }, false))) {
-                showTrig->m_targetGroupID = frameGroup;
-                showTrig->m_activateGroup = true;
-            }
-            if (auto* hidePrev = static_cast<EffectGameObject*>(editor->createObject(1049, { triggerX, 390.0f }, false))) {
-                hidePrev->m_targetGroupID = frameGroup - 1;
-                hidePrev->m_activateGroup = false;
-            }
+        if (totalF > 1 && i > 0) {
+            float tx = 300.0f + (i * cfg.delay * 311.58f);
+            if (auto* t1 = static_cast<EffectGameObject*>(ed->createObject(1049, { 150.0f, 300.0f + i * 15.0f }, false))) { t1->m_targetGroupID = grp; t1->m_activateGroup = false; }
+            if (auto* t2 = static_cast<EffectGameObject*>(ed->createObject(1049, { tx, 360.0f }, false))) { t2->m_targetGroupID = grp; t2->m_activateGroup = true; }
+            if (auto* t3 = static_cast<EffectGameObject*>(ed->createObject(1049, { tx, 390.0f }, false))) { t3->m_targetGroupID = grp - 1; t3->m_activateGroup = false; }
         }
     }
-
     if (delays) stbi_image_free(delays);
     stbi_image_free(data);
-    editor->updateOptions();
-
-    std::string msg = fmt::format("Imported {}x{} ({} frames, {} objs)!", outW, outH, framesToBuild, totalObjectsPlaced);
-    Notification::create(msg, NotificationIcon::Success)->show();
+    ed->updateOptions();
+    Notification::create(fmt::format("Imported {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
 }
 
-class GifImportPopup : public geode::Popup<> {
+class GifPopup : public geode::Popup<> {
 protected:
-    TextInput* m_widthInput = nullptr;
-    TextInput* m_framesInput = nullptr;
-    TextInput* m_fpsInput = nullptr;
-    CCMenuItemToggler* m_unlockToggle = nullptr;
-    CCMenuItemToggler* m_fullResToggle = nullptr;
+    TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr;
+    CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr;
 
     bool setup() override {
         this->setTitle("GIF & Image Importer");
-        auto winSize = m_mainLayer->getContentSize();
-
-        auto wLabel = CCLabelBMFont::create("Target Width (px):", "bigFont.fnt");
-        wLabel->setScale(0.34f);
-        wLabel->setPosition({ winSize.width / 2.0f - 75.0f, winSize.height - 52.0f });
-        m_mainLayer->addChild(wLabel);
-
-        m_widthInput = TextInput::create(90.0f, "32");
-        m_widthInput->setString("32");
-        m_widthInput->setCommonFilter(CommonFilter::Uint);
-        m_widthInput->setPosition({ winSize.width / 2.0f + 75.0f, winSize.height - 52.0f });
-        m_mainLayer->addChild(m_widthInput);
-
-        auto fLabel = CCLabelBMFont::create("Max Frames:", "bigFont.fnt");
-        fLabel->setScale(0.34f);
-        fLabel->setPosition({ winSize.width / 2.0f - 75.0f, winSize.height - 86.0f });
-        m_mainLayer->addChild(fLabel);
-
-        m_framesInput = TextInput::create(90.0f, "20");
-        m_framesInput->setString("20");
-        m_framesInput->setCommonFilter(CommonFilter::Uint);
-        m_framesInput->setPosition({ winSize.width / 2.0f + 75.0f, winSize.height - 86.0f });
-        m_mainLayer->addChild(m_framesInput);
-
-        auto fpsLabel = CCLabelBMFont::create("FPS Speed:", "bigFont.fnt");
-        fpsLabel->setScale(0.34f);
-        fpsLabel->setPosition({ winSize.width / 2.0f - 75.0f, winSize.height - 120.0f });
-        m_mainLayer->addChild(fpsLabel);
-
-        m_fpsInput = TextInput::create(90.0f, "12");
-        m_fpsInput->setString("12");
-        m_fpsInput->setCommonFilter(CommonFilter::Uint);
-        m_fpsInput->setPosition({ winSize.width / 2.0f + 75.0f, winSize.height - 120.0f });
-        m_mainLayer->addChild(m_fpsInput);
+        auto sz = m_mainLayer->getContentSize();
+        auto addRow = [&](const char* txt, const char* def, float y, TextInput*& out) {
+            auto lbl = CCLabelBMFont::create(txt, "bigFont.fnt");
+            lbl->setScale(0.34f); lbl->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(lbl);
+            out = TextInput::create(90.0f, def); out->setString(def); out->setCommonFilter(CommonFilter::Uint);
+            out->setPosition({ sz.width / 2 + 75, y }); m_mainLayer->addChild(out);
+        };
+        addRow("Target Width (px):", "32", sz.height - 52, m_w);
+        addRow("Max Frames:", "20", sz.height - 86, m_f);
+        addRow("FPS Speed:", "12", sz.height - 120, m_fps);
 
         auto menu = CCMenu::create();
-        menu->setPosition({ winSize.width / 2.0f, winSize.height / 2.0f });
+        menu->setPosition({ sz.width / 2, sz.height / 2 });
         m_mainLayer->addChild(menu);
 
-        m_unlockToggle = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.65f);
-        m_unlockToggle->setPosition({ -130.0f, -32.0f });
-        menu->addChild(m_unlockToggle);
+        m_unl = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.65f);
+        m_unl->setPosition({ -130, -32 }); menu->addChild(m_unl);
+        auto l1 = CCLabelBMFont::create("Unlock Limits (PC)", "bigFont.fnt");
+        l1->setScale(0.28f); l1->setAnchorPoint({ 0, 0.5f }); l1->setPosition({ sz.width / 2 - 112, sz.height / 2 - 32 }); m_mainLayer->addChild(l1);
 
-        auto unlockLabel = CCLabelBMFont::create("Unlock Limits (PC)", "bigFont.fnt");
-        unlockLabel->setScale(0.28f);
-        unlockLabel->setAnchorPoint({ 0.0f, 0.5f });
-        unlockLabel->setPosition({ winSize.width / 2.0f - 112.0f, winSize.height / 2.0f - 32.0f });
-        m_mainLayer->addChild(unlockLabel);
+        m_nat = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.65f);
+        m_nat->setPosition({ 25, -32 }); menu->addChild(m_nat);
+        auto l2 = CCLabelBMFont::create("Full Res (No Scale)", "bigFont.fnt");
+        l2->setScale(0.28f); l2->setAnchorPoint({ 0, 0.5f }); l2->setPosition({ sz.width / 2 + 43, sz.height / 2 - 32 }); m_mainLayer->addChild(l2);
 
-        m_fullResToggle = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.65f);
-        m_fullResToggle->setPosition({ 25.0f, -32.0f });
-        menu->addChild(m_fullResToggle);
-
-        auto fullResLabel = CCLabelBMFont::create("Full Res (No Scale)", "bigFont.fnt");
-        fullResLabel->setScale(0.28f);
-        fullResLabel->setAnchorPoint({ 0.0f, 0.5f });
-        fullResLabel->setPosition({ winSize.width / 2.0f + 43.0f, winSize.height / 2.0f - 32.0f });
-        m_mainLayer->addChild(fullResLabel);
-
-        auto pickSpr = ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f);
-        auto pickBtn = CCMenuItemSpriteExtra::create(pickSpr, this, menu_selector(GifImportPopup::onPickFile));
-        pickBtn->setPosition({ 0.0f, -82.0f });
-        menu->addChild(pickBtn);
-
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ 0, -82 }); menu->addChild(btn);
         return true;
     }
 
-    void onPickFile(CCObject*) {
-        GifImportSettings settings;
-        int w = std::atoi(m_widthInput->getString().c_str());
-        int f = std::atoi(m_framesInput->getString().c_str());
-        int fps = std::atoi(m_fpsInput->getString().c_str());
+    void onPick(CCObject*) {
+        GifCfg cfg;
+        cfg.unlock = m_unl && m_unl->isToggled();
+        cfg.nativeRes = m_nat && m_nat->isToggled();
+        int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()), fps = std::atoi(m_fps->getString().c_str());
+        cfg.width = cfg.unlock ? (w >= 4 ? w : 64) : (w >= 8 && w <= 64 ? w : 32);
+        cfg.frames = cfg.unlock ? (f >= 1 ? f : 100) : (f >= 1 && f <= 40 ? f : 20);
+        cfg.delay = 1.0f / (float)(fps >= 1 && fps <= 60 ? fps : 12);
 
-        settings.unlockLimits = m_unlockToggle && m_unlockToggle->isToggled();
-        settings.fullNativeRes = m_fullResToggle && m_fullResToggle->isToggled();
-
-        if (settings.unlockLimits) {
-            settings.targetWidth = (w >= 4) ? w : 64;
-            settings.maxFrames = (f >= 1) ? f : 100;
-        } else {
-            settings.targetWidth = (w >= 8 && w <= 64) ? w : 32;
-            settings.maxFrames = (f >= 1 && f <= 40) ? f : 20;
-        }
-
-        int validFps = (fps >= 1 && fps <= 60) ? fps : 12;
-        settings.frameDelay = 1.0f / static_cast<float>(validFps);
-
-        utils::file::FilePickOptions options;
-        options.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } };
+        utils::file::FilePickOptions opts;
+        opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } };
         this->onClose(nullptr);
 
-        utils::file::pick(utils::file::PickMode::OpenFile, options).listen([settings](auto result) {
-            if (!result.isOk()) {
-                Notification::create("File selection canceled.", NotificationIcon::Warning)->show();
-                return;
-            }
-            auto path = result.unwrap();
-            if (auto* editor = LevelEditorLayer::get()) {
-                importGifToEditor(editor, path, settings);
+        utils::file::pick(utils::file::PickMode::OpenFile, opts).listen([cfg](auto res) {
+            if (!res.isOk()) { Notification::create("Canceled.", NotificationIcon::Warning)->show(); return; }
+            if (auto* ed = LevelEditorLayer::get()) importGif(ed, res.unwrap(), cfg);
+        });
+    }
+public:
+    static GifPopup* create() {
+        auto r = new GifPopup();
+        if (r && r->initAnchored(360.0f, 240.0f)) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r); return nullptr;
+    }
+};
+
+class $modify(GifPause, EditorPauseLayer) {
+    bool init(LevelEditorLayer* ed) {
+        if (!EditorPauseLayer::init(ed)) return false;
+        auto sz = CCDirector::sharedDirector()->getWinSize();
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GIF Import", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPause::onOpen));
+        auto m = CCMenu::create(); m->setPosition({ sz.width / 2, 45.0f }); m->addChild(btn); this->addChild(m, 10);
+        return true;
+    }
+    void onOpen(CCObject*) { GifPopup::create()->show(); }
+};
