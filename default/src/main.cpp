@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -16,22 +17,19 @@ using namespace geode::prelude;
 
 struct GifCfg { int width = 128, frames = 20; float delay = 0.08f; bool unlock = false, nativeRes = false, autoFit = true; };
 
-static std::string rgbToHsvStr(unsigned char r, unsigned char g, unsigned char b) {
-    float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
-    float cmax = std::max({ rf, gf, bf }), cmin = std::min({ rf, gf, bf }), diff = cmax - cmin, h = 0.0f;
-    if (diff > 0.0001f) {
-        if (cmax == rf) h = 60.0f * std::fmod(((gf - bf) / diff), 6.0f);
-        else if (cmax == gf) h = 60.0f * (((bf - rf) / diff) + 2.0f);
-        else h = 60.0f * (((rf - gf) / diff) + 4.0f);
-    }
-    if (h < 0.0f) h += 360.0f;
-    float gjH = (h > 180.0f) ? (h - 360.0f) : h;
-    float gjS = (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f);
-    float gjV = (cmax - 1.0f) * 0.85f;
-    return fmt::format("{:.1f}a{:.2f}a{:.2f}a0a0", gjH, gjS, gjV);
-}
+static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16; }
 
-static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 12 && std::abs((int)a[1] - b[1]) <= 12 && std::abs((int)a[2] - b[2]) <= 12; }
+static int getRGBChannel(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nextChan, std::string& trigStr) {
+    int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8;
+    int key = (qr << 16) | (qg << 8) | qb;
+    auto it = pal.find(key);
+    if (it != pal.end()) return it->second;
+    int chan = (nextChan <= 950) ? nextChan++ : 10;
+    pal[key] = chan;
+    // Create a real GD Color Trigger (899) at X=0 for this exact RGB color (zero HSV parsing needed!)
+    trigStr += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (chan % 300), qr, qg, qb, chan);
+    return chan;
+}
 
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
@@ -47,11 +45,11 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     int outW = cfg.nativeRes ? w : (cfg.autoFit ? (cfg.unlock ? 180 : 128) : std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160));
     int outH = cfg.nativeRes ? h : std::max(1, (int)std::round((float)h * ((float)outW / w)));
     int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 35));
-    // Object 917 is 7.5x7.5 units natively (4x smaller than 211), so multiply scale by 4.0f to fill seamlessly
     float baseScale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * baseScale, s917 = baseScale * 4.0f;
-    size_t stride = (size_t)w * h * 4; int placed = 0;
+    size_t stride = (size_t)w * h * 4; int placed = 0, nextChan = 10;
 
-    std::string lvl = "1,899,2,0,3,300,7,255,8,0,9,0,10,0,23,1;";
+    std::map<int, int> pal;
+    std::string lvl;
     std::vector<unsigned char> row(outW * 4);
 
     for (int i = 0; i < totalF; ++i) {
@@ -67,11 +65,11 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
+                int chan = getRGBChannel(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nextChan, lvl);
                 float px = 210.0f + (x + (run - 1) * 0.5f) * step, py = 135.0f + (outH - 1 - y) * step;
-                std::string hsv = rgbToHsvStr(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
                 std::string grp = (totalF > 1) ? fmt::format(",57,{}", fg) : "";
-                // Object 917 is a pure white solid fill square with zero black interior
-                lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,1,41,1,43,{},128,{:.3f},129,{:.3f}{};", px, py, hsv, s917 * run * 1.03f, s917 * 1.04f, grp);
+                // Object 917 with direct RGB Color Channel (21,chan,22,chan) - guaranteed solid color!
+                lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", px, py, chan, chan, s917 * run * 1.03f, s917 * 1.04f, grp);
                 ++placed; x += run;
             }
         }
@@ -88,7 +86,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
 
     ed->createObjectsFromString(lvl, true, true);
     ed->updateOptions();
-    Notification::create(fmt::format("Color {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
+    Notification::create(fmt::format("RGB {}x{} ({} frames, {} colors)!", outW, outH, totalF, (int)pal.size()), NotificationIcon::Success)->show();
 }
 
 class GifPopup : public geode::Popup {
@@ -96,7 +94,7 @@ protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr, *m_fit = nullptr;
     bool init() {
         if (!Popup::init(370.0f, 255.0f)) return false;
-        this->setTitle("GIF & Image Importer (Color)"); auto sz = m_mainLayer->getContentSize();
+        this->setTitle("GIF & Image Importer (RGB)"); auto sz = m_mainLayer->getContentSize();
         auto row = [&](const char* t, const char* d, float y, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.32f); l->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(l); o = TextInput::create(90.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + 75, y }); m_mainLayer->addChild(o); };
         row("Custom Width (px):", "128", sz.height - 50, m_w); row("Max Frames:", "20", sz.height - 82, m_f); row("FPS Speed:", "12", sz.height - 114, m_fps);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
@@ -120,4 +118,5 @@ class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
     void onBtn(CCObject*) { GifPopup::create()->show(); }
 };
+
 
