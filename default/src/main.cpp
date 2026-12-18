@@ -24,10 +24,7 @@ static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) 
         else h = 60.0f * (((rf - gf) / diff) + 4.0f);
     }
     if (h < 0.0f) h += 360.0f;
-    float gjH = (h > 180.0f) ? (h - 360.0f) : h;
-    float gjS = (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f);
-    float gjV = cmax - 1.0f;
-    return { gjH, gjS, gjV, false, false };
+    return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f), cmax - 1.0f, false, false };
 }
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 12 && std::abs((int)a[1] - b[1]) <= 12 && std::abs((int)a[2] - b[2]) <= 12; }
@@ -52,7 +49,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.2f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
-    // Place a Color Trigger (899) at X=0 AND set ColorAction 1 to pure Red (255,0,0) so HSV renders full color
     if (auto* cTrig = static_cast<EffectGameObject*>(ed->createObject(899, { 0.0f, 300.0f }, false))) { cTrig->m_triggerTargetColor = { 255, 0, 0 }; cTrig->m_targetColor = 1; cTrig->m_duration = 0.0f; }
     if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) {
         if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 0, 0 }; ca->m_toColor = { 255, 0, 0 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
@@ -72,7 +68,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                // Object 917 is a pure-white tintable square pixel (unlike 211 which has a dark interior)
                 if (auto* obj = ed->createObject(917, { 210.0f + (x + (run - 1) * 0.5f) * step, 135.0f + (outH - 1 - y) * step }, false)) {
                     obj->setScaleX(scale * run * 1.02f); obj->setScaleY(scale * 1.03f); obj->m_zLayer = ZLayer::B2;
                     auto hsv = rgbToGJHsv(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
@@ -122,3 +117,6 @@ public:
 };
 
 class $modify(GifEditorUI, EditorUI) {
+    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
