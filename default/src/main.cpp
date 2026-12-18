@@ -19,9 +19,9 @@ struct GifCfg {
     bool unlock = false, nativeRes = false;
 };
 
-static void importGif(LevelEditorLayer* ed, const std::filesystem::path& path, const GifCfg& cfg) {
+static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
     if (!f.is_open()) { Notification::create("Cannot open file!", NotificationIcon::Error)->show(); return; }
     std::vector<unsigned char> buf(f.tellg());
     f.seekg(0, std::ios::beg);
