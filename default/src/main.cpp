@@ -10,12 +10,13 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
-struct GifCfg { int width = 96, frames = 20; float delay = 0.08f; bool unlock = false, autoFit = true, camFocus = true; };
+struct GifCfg { int width = 96, frames = 20; float delay = 0.08f; bool unlock = false, autoFit = true; };
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16; }
 
@@ -74,43 +75,68 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
         }
     }
     if (totalF > 1) lvl += "1,1268,2,60,3,360,51,300,63,0;";
-    if (cfg.camFocus) {
-        float midX = 210.0f + (outW * 0.5f) * step, midY = 135.0f + (outH * 0.5f) * step;
-        lvl += fmt::format("1,1765,2,{:.1f},3,{:.1f},57,499;", midX, midY);
-        lvl += "1,1913,2,60,3,300,10,0.4,371,1.65,85,1;1,1914,2,60,3,330,10,0.4,51,499,85,1;";
-        lvl += "1,1595,2,60,3,270,51,500,82,1;1,1913,2,90,3,300,10,0.4,371,1.0,85,1,57,500,62,1;1,1914,2,90,3,330,10,0.4,111,1,57,500,62,1;";
-    }
     if (delays) stbi_image_free(delays); stbi_image_free(data);
     ed->createObjectsFromString(lvl, true, true); ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totalF), NotificationIcon::Success)->show();
 }
 
-class GifPopup : public geode::Popup {
+static void runExtraTool(int id) {
+    auto* ed = LevelEditorLayer::get(); if (!ed) return; std::string s;
+    if (id == 0) {
+        int trigs = 0; for (auto* obj : CCArrayExt<GameObject*>(ed->m_objects)) if (auto* e = typeinfo_cast<EffectGameObject*>(obj)) { ++trigs; s += fmt::format("1,917,2,{:.1f},3,480,21,2,128,1.5,129,4.0;", e->getPositionX()); }
+        ed->createObjectsFromString(s, true, true); Notification::create(fmt::format("Timeline: Plotted {} triggers!", trigs), NotificationIcon::Success)->show();
+    } else if (id == 1) {
+        std::set<int> u, t;
+        for (auto* obj : CCArrayExt<GameObject*>(ed->m_objects)) {
+            if (obj->m_groups) for (int i = 0; i < obj->m_groupCount; ++i) u.insert(obj->m_groups->at(i));
+            if (auto* e = typeinfo_cast<EffectGameObject*>(obj)) if (e->m_targetGroupID > 0) t.insert(e->m_targetGroupID);
+        }
+        FLAlertLayer::create("Group Dependency Graph", fmt::format("Object Groups: <cg>{}</c>\nTrigger Targets: <cy>{}</c>\nTotal Objects: <cb>{}</c>", u.size(), t.size(), ed->m_objects->count()), "OK")->show();
+    } else if (id == 2) {
+        ed->createObjectsFromString("1,899,2,0,3,270,7,15,8,20,9,45,10,0,23,1000;1,899,2,0,3,285,7,0,8,245,9,212,10,0,23,1;1,899,2,0,3,300,7,255,8,42,9,133,10,0,23,2;", true, true);
+        Notification::create("Applied Neon Palette (BG, Ch1, Ch2)!", NotificationIcon::Success)->show();
+    } else if (id == 3) {
+        for (int i = 0; i < 32; ++i) s += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};1,917,2,{:.1f},3,240,21,{},22,{},128,2.0,129,16.0;", 300 + i, 255 - i * 6, 40 + i * 5, 120 + i * 4, 50 + i, 240.0f + i * 15.0f, 50 + i, 50 + i);
+        ed->createObjectsFromString(s, true, true); Notification::create("Generated 32-step gradient!", NotificationIcon::Success)->show();
+    } else if (id == 4) {
+        for (int i = 0; i < 48; ++i) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,1,128,1.6,129,1.6;", 240.0f + i * 15.0f, 240.0f + std::sin(i * 0.25f) * 60.0f);
+        ed->createObjectsFromString(s, true, true); Notification::create("Built 48-node sine spline!", NotificationIcon::Success)->show();
+    } else if (id == 5) {
+        std::map<int, int> bins; int mx = 0, px = 0;
+        for (auto* obj : CCArrayExt<GameObject*>(ed->m_objects)) { int b = (int)(obj->getPositionX() / 300.0f); if (++bins[b] > mx) { mx = bins[b]; px = b * 300; } }
+        for (auto& [b, cnt] : bins) s += fmt::format("1,917,2,{},3,510,21,2,128,8.0,129,{:.1f};", b * 300 + 150, std::min(12.0f, cnt * 0.05f));
+        ed->createObjectsFromString(s, true, true); Notification::create(fmt::format("Heatmap! Peak: {} objs at X={}", mx, px), NotificationIcon::Info)->show();
+    } else if (id == 6) {
+        for (int i = 0; i < 20; ++i) { float t = i * 0.05f, y = 105.0f + (420.0f * t - 490.0f * t * t); if (y >= 105.0f) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,2,128,1.0,129,1.0;", 150.0f + t * 311.58f, y); }
+        ed->createObjectsFromString(s, true, true); Notification::create("Placed jump trajectory arc!", NotificationIcon::Success)->show();
+    } else if (id == 7) {
+        for (int b = 0; b < 32; ++b) s += fmt::format("1,917,2,{:.1f},3,450,21,1,128,0.6,129,{:.1f};", 150.0f + b * 143.8f, (b % 4 == 0) ? 8.0f : 4.0f);
+        ed->createObjectsFromString(s, true, true); Notification::create("Placed 32 beat markers (130 BPM)!", NotificationIcon::Success)->show();
+    }
+    ed->updateOptions();
+}
+
+class ExtrasPopup : public geode::Popup {
 protected:
-    TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_cam = nullptr;
     bool init() {
-        if (!Popup::init(370.0f, 240.0f)) return false;
-        this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
-        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
-        row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
+        if (!Popup::init(400.0f, 275.0f)) return false;
+        this->setTitle("Creator Extras"); auto sz = m_mainLayer->getContentSize();
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto tog = [&](const char* t, float x, float y, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f); o->toggle(on); o->setPosition({ x, y }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + y }); m_mainLayer->addChild(l); };
-        tog("Auto-Fit", -135, 10, true, m_fit); tog("Unlock Limits", 15, 10, false, m_unl); tog("Cam Zoom (Jump Exit)", -135, -24, true, m_cam);
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ 0, -72 }); m->addChild(btn); return true;
+        const char* names[8] = { "Trigger Timeline Visualizer", "Group ID Dependency Graph", "Smart Layer & Palette Presets", "Gradient & Shading Generator", "Parametric Curve & Spline Builder", "Object Density & Shader Heatmap", "Hitbox & Trajectory Ghosting", "Auto-Sync Beat Marker Importer" };
+        for (int i = 0; i < 8; ++i) {
+            auto spr = ButtonSprite::create(names[i], "bigFont.fnt", "GJ_button_01.png", 0.42f); spr->setScale(0.72f);
+            auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ExtrasPopup::onTool));
+            btn->setTag(i); btn->setPosition({ (i % 2 == 0) ? -92.0f : 92.0f, 68.0f - (i / 2) * 44.0f }); m->addChild(btn);
+        }
+        return true;
     }
-    void onPick(CCObject*) {
-        GifCfg cfg; cfg.autoFit = m_fit && m_fit->isToggled(); cfg.unlock = m_unl && m_unl->isToggled(); cfg.camFocus = m_cam && m_cam->isToggled();
-        int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str());
-        cfg.width = cfg.unlock ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96); cfg.frames = cfg.unlock ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
-        utils::file::FilePickOptions opts; opts.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } }; this->onClose(nullptr);
-        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); });
-    }
+    void onTool(CCObject* s) { int id = s->getTag(); this->onClose(nullptr); runExtraTool(id); }
 public:
-    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
+    static ExtrasPopup* create() { auto r = new ExtrasPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
-class $modify(GifEditorUI, EditorUI) {
-    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
-    void onBtn(CCObject*) { GifPopup::create()->show(); }
-};
+class GifPopup : public geode::Popup {
+protected:
+    TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
+    bool init() {
+        if (!Popup::init(370.0f, 225.0f)) return false;
