@@ -9,13 +9,14 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
 struct GifCfg { int width = 128, frames = 20; float delay = 0.08f; bool unlock = false, nativeRes = false, autoFit = true; };
 
-static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) {
+static std::string rgbToHsvStr(unsigned char r, unsigned char g, unsigned char b) {
     float rf = r / 255.0f, gf = g / 255.0f, bf = b / 255.0f;
     float cmax = std::max({ rf, gf, bf }), cmin = std::min({ rf, gf, bf }), diff = cmax - cmin, h = 0.0f;
     if (diff > 0.0001f) {
@@ -24,12 +25,13 @@ static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) 
         else h = 60.0f * (((rf - gf) / diff) + 4.0f);
     }
     if (h < 0.0f) h += 360.0f;
-    return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f), (cmax - 1.0f) * 0.85f, false, false };
+    float gjH = (h > 180.0f) ? (h - 360.0f) : h;
+    float gjS = (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f);
+    float gjV = (cmax - 1.0f) * 0.85f;
+    return fmt::format("{:.1f}a{:.2f}a{:.2f}a0a0", gjH, gjS, gjV);
 }
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 12 && std::abs((int)a[1] - b[1]) <= 12 && std::abs((int)a[2] - b[2]) <= 12; }
-static void setSpawn(GameObject* o, int g, float d, int s) { if (auto* t = static_cast<SpawnTriggerGameObject*>(o)) { t->m_targetGroupID = g; t->m_spawnDelay = d; t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; if (s > 0) t->addToGroup(s); } }
-static void setTog(GameObject* o, int g, bool on, int s) { if (auto* t = static_cast<EffectGameObject*>(o)) { t->m_targetGroupID = g; t->m_activateGroup = on; t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; if (s > 0) t->addToGroup(s); } }
 
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
@@ -48,10 +50,10 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
-    if (auto* cTrig = static_cast<EffectGameObject*>(ed->createObject(899, { 0.0f, 300.0f }, false))) { cTrig->m_triggerTargetColor = { 255, 0, 0 }; cTrig->m_targetColor = 1; cTrig->m_duration = 0.0f; }
-    if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 0, 0 }; ca->m_toColor = { 255, 0, 0 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
-
+    // Build native GD object string (zero crashes, true RGB via Color 1 Red + HSV)
+    std::string lvl = "1,899,2,0,3,300,7,255,8,0,9,0,10,0,23,1;";
     std::vector<unsigned char> row(outW * 4);
+
     for (int i = 0; i < totalF; ++i) {
         int fg = 100 + i; const unsigned char* ptr = data + (i * stride);
         for (int y = 0; y < outH; ++y) {
@@ -65,26 +67,28 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                if (auto* obj = ed->createObject(211, { 210.0f + (x + (run - 1) * 0.5f) * step, 135.0f + (outH - 1 - y) * step }, false)) {
-                    obj->setScaleX(scale * run * 1.03f); obj->setScaleY(scale * 1.04f); obj->m_zLayer = ZLayer::B2;
-                    auto hsv = rgbToGJHsv(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
-                    if (obj->m_baseColor) { obj->m_baseColor->m_colorID = 1; obj->m_baseColor->m_usesHSV = true; obj->m_baseColor->m_hsv = hsv; }
-                    if (obj->m_detailColor) { obj->m_detailColor->m_colorID = 1; obj->m_detailColor->m_usesHSV = true; obj->m_detailColor->m_hsv = hsv; }
-                    obj->updateMainColor(); obj->updateSecondaryColor();
-                    if (totalF > 1) obj->addToGroup(fg); ++placed;
-                }
-                x += run;
+                float px = 210.0f + (x + (run - 1) * 0.5f) * step, py = 135.0f + (outH - 1 - y) * step;
+                std::string hsv = rgbToHsvStr(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
+                std::string grp = (totalF > 1) ? fmt::format(",57,{}", fg) : "";
+                // Object 211 with Color 1 + HSV (41=1,43=hsv for Base; 42=1,44=hsv for Detail)
+                lvl += fmt::format("1,211,2,{:.2f},3,{:.2f},21,1,22,1,41,1,42,1,43,{},44,{},128,{:.3f},129,{:.3f}{};", px, py, hsv, hsv, scale * run * 1.03f, scale * 1.04f, grp);
+                ++placed; x += run;
             }
         }
         if (totalF > 1) {
             int sg = 300 + i, pf = 100 + (i == 0 ? totalF - 1 : i - 1), ns = 300 + ((i + 1) % totalF); float cx = 120.0f + i * 20.0f;
-            if (i > 0) if (auto* ih = static_cast<EffectGameObject*>(ed->createObject(1049, { 30.0f, 300.0f + i * 12.0f }, false))) { ih->m_targetGroupID = fg; ih->m_activateGroup = false; }
-            setTog(ed->createObject(1049, { cx, 360.0f }, false), fg, true, sg); setTog(ed->createObject(1049, { cx, 390.0f }, false), pf, false, sg); setSpawn(ed->createObject(1268, { cx, 420.0f }, false), ns, cfg.delay, sg);
+            if (i > 0) lvl += fmt::format("1,1049,2,30,3,{},51,{},56,0;", 300 + i * 12, fg);
+            lvl += fmt::format("1,1049,2,{:.1f},3,360,51,{},56,1,57,{},62,1,87,1;", cx, fg, sg);
+            lvl += fmt::format("1,1049,2,{:.1f},3,390,51,{},56,0,57,{},62,1,87,1;", cx, pf, sg);
+            lvl += fmt::format("1,1268,2,{:.1f},3,420,51,{},63,{:.3f},57,{},62,1,87,1;", cx, ns, cfg.delay, sg);
         }
     }
-    if (totalF > 1) if (auto* st = static_cast<SpawnTriggerGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) { st->m_targetGroupID = 300; st->m_spawnDelay = 0.0f; }
-    if (delays) stbi_image_free(delays); stbi_image_free(data); ed->updateOptions();
-    Notification::create(fmt::format("Solid Color {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
+    if (totalF > 1) lvl += "1,1268,2,60,3,360,51,300,63,0;";
+    if (delays) stbi_image_free(delays); stbi_image_free(data);
+
+    ed->createObjectsFromString(lvl, true, true);
+    ed->updateOptions();
+    Notification::create(fmt::format("Color {}x{} ({} frames, {} objs)!", outW, outH, totalF, placed), NotificationIcon::Success)->show();
 }
 
 class GifPopup : public geode::Popup {
