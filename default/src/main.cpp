@@ -82,38 +82,15 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
 
 static void runExtraTool(int id) {
     auto* ed = LevelEditorLayer::get(); if (!ed) return; std::string s;
-    if (id == 0) {
-        int trigs = 0; for (auto* obj : CCArrayExt<GameObject*>(ed->m_objects)) if (auto* e = typeinfo_cast<EffectGameObject*>(obj)) { ++trigs; s += fmt::format("1,917,2,{:.1f},3,480,21,2,128,1.5,129,4.0;", e->getPositionX()); }
-        ed->createObjectsFromString(s, true, true); Notification::create(fmt::format("Timeline: Plotted {} triggers!", trigs), NotificationIcon::Success)->show();
-    } else if (id == 1) {
-        std::set<int> u, t;
-        for (auto* obj : CCArrayExt<GameObject*>(ed->m_objects)) {
-            if (obj->m_groups) for (int i = 0; i < obj->m_groupCount; ++i) u.insert(obj->m_groups->at(i));
-            if (auto* e = typeinfo_cast<EffectGameObject*>(obj)) if (e->m_targetGroupID > 0) t.insert(e->m_targetGroupID);
-        }
-        FLAlertLayer::create("Group Dependency Graph", fmt::format("Object Groups: <cg>{}</c>\nTrigger Targets: <cy>{}</c>\nTotal Objects: <cb>{}</c>", u.size(), t.size(), ed->m_objects->count()), "OK")->show();
-    } else if (id == 2) {
-        ed->createObjectsFromString("1,899,2,0,3,270,7,15,8,20,9,45,10,0,23,1000;1,899,2,0,3,285,7,0,8,245,9,212,10,0,23,1;1,899,2,0,3,300,7,255,8,42,9,133,10,0,23,2;", true, true);
-        Notification::create("Applied Neon Palette (BG, Ch1, Ch2)!", NotificationIcon::Success)->show();
-    } else if (id == 3) {
-        for (int i = 0; i < 32; ++i) s += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};1,917,2,{:.1f},3,240,21,{},22,{},128,2.0,129,16.0;", 300 + i, 255 - i * 6, 40 + i * 5, 120 + i * 4, 50 + i, 240.0f + i * 15.0f, 50 + i, 50 + i);
-        ed->createObjectsFromString(s, true, true); Notification::create("Generated 32-step gradient!", NotificationIcon::Success)->show();
-    } else if (id == 4) {
-        for (int i = 0; i < 48; ++i) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,1,128,1.6,129,1.6;", 240.0f + i * 15.0f, 240.0f + std::sin(i * 0.25f) * 60.0f);
-        ed->createObjectsFromString(s, true, true); Notification::create("Built 48-node sine spline!", NotificationIcon::Success)->show();
-    } else if (id == 5) {
-        std::map<int, int> bins; int mx = 0, px = 0;
-        for (auto* obj : CCArrayExt<GameObject*>(ed->m_objects)) { int b = (int)(obj->getPositionX() / 300.0f); if (++bins[b] > mx) { mx = bins[b]; px = b * 300; } }
-        for (auto& [b, cnt] : bins) s += fmt::format("1,917,2,{},3,510,21,2,128,8.0,129,{:.1f};", b * 300 + 150, std::min(12.0f, cnt * 0.05f));
-        ed->createObjectsFromString(s, true, true); Notification::create(fmt::format("Heatmap! Peak: {} objs at X={}", mx, px), NotificationIcon::Info)->show();
-    } else if (id == 6) {
-        for (int i = 0; i < 20; ++i) { float t = i * 0.05f, y = 105.0f + (420.0f * t - 490.0f * t * t); if (y >= 105.0f) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,2,128,1.0,129,1.0;", 150.0f + t * 311.58f, y); }
-        ed->createObjectsFromString(s, true, true); Notification::create("Placed jump trajectory arc!", NotificationIcon::Success)->show();
-    } else if (id == 7) {
-        for (int b = 0; b < 32; ++b) s += fmt::format("1,917,2,{:.1f},3,450,21,1,128,0.6,129,{:.1f};", 150.0f + b * 143.8f, (b % 4 == 0) ? 8.0f : 4.0f);
-        ed->createObjectsFromString(s, true, true); Notification::create("Placed 32 beat markers (130 BPM)!", NotificationIcon::Success)->show();
-    }
-    ed->updateOptions();
+    if (id == 0) { int t = 0; for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) if (typeinfo_cast<EffectGameObject*>(o)) { ++t; s += fmt::format("1,917,2,{:.1f},3,480,21,2,128,1.5,129,4.0;", o->getPositionX()); } Notification::create(fmt::format("Timeline: {} triggers!", t), NotificationIcon::Success)->show(); }
+    else if (id == 1) { std::set<int> u, t; for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) { if (o->m_groups) for (int i = 0; i < o->m_groupCount; ++i) u.insert(o->m_groups->at(i)); if (auto* e = typeinfo_cast<EffectGameObject*>(o)) if (e->m_targetGroupID > 0) t.insert(e->m_targetGroupID); } FLAlertLayer::create("Group Graph", fmt::format("Groups: <cg>{}</c>\nTargets: <cy>{}</c>\nObjects: <cb>{}</c>", u.size(), t.size(), ed->m_objects->count()), "OK")->show(); return; }
+    else if (id == 2) { s = "1,899,2,0,3,270,7,15,8,20,9,45,10,0,23,1000;1,899,2,0,3,285,7,0,8,245,9,212,10,0,23,1;1,899,2,0,3,300,7,255,8,42,9,133,10,0,23,2;"; Notification::create("Applied Neon Palette!", NotificationIcon::Success)->show(); }
+    else if (id == 3) { for (int i = 0; i < 32; ++i) s += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};1,917,2,{:.1f},3,240,21,{},22,{},128,2.0,129,16.0;", 300 + i, 255 - i * 6, 40 + i * 5, 120 + i * 4, 50 + i, 240.0f + i * 15.0f, 50 + i, 50 + i); Notification::create("Generated 32-step gradient!", NotificationIcon::Success)->show(); }
+    else if (id == 4) { for (int i = 0; i < 48; ++i) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,1,128,1.6,129,1.6;", 240.0f + i * 15.0f, 240.0f + std::sin(i * 0.25f) * 60.0f); Notification::create("Built 48-node spline!", NotificationIcon::Success)->show(); }
+    else if (id == 5) { std::map<int, int> b; int mx = 0, px = 0; for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) { int k = (int)(o->getPositionX() / 300.0f); if (++b[k] > mx) { mx = b[k]; px = k * 300; } } for (auto& [k, c] : b) s += fmt::format("1,917,2,{},3,510,21,2,128,8.0,129,{:.1f};", k * 300 + 150, std::min(12.0f, c * 0.05f)); Notification::create(fmt::format("Heatmap Peak: {} objs at X={}", mx, px), NotificationIcon::Info)->show(); }
+    else if (id == 6) { for (int i = 0; i < 20; ++i) { float t = i * 0.05f, y = 105.0f + (420.0f * t - 490.0f * t * t); if (y >= 105.0f) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,2,128,1.0,129,1.0;", 150.0f + t * 311.58f, y); } Notification::create("Placed jump trajectory arc!", NotificationIcon::Success)->show(); }
+    else if (id == 7) { for (int b = 0; b < 32; ++b) s += fmt::format("1,917,2,{:.1f},3,450,21,1,128,0.6,129,{:.1f};", 150.0f + b * 143.8f, (b % 4 == 0) ? 8.0f : 4.0f); Notification::create("Placed 32 beat markers!", NotificationIcon::Success)->show(); }
+    if (!s.empty()) { ed->createObjectsFromString(s, true, true); ed->updateOptions(); }
 }
 
 class ExtrasPopup : public geode::Popup {
@@ -123,11 +100,7 @@ protected:
         this->setTitle("Creator Extras"); auto sz = m_mainLayer->getContentSize();
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
         const char* names[8] = { "Trigger Timeline Visualizer", "Group ID Dependency Graph", "Smart Layer & Palette Presets", "Gradient & Shading Generator", "Parametric Curve & Spline Builder", "Object Density & Shader Heatmap", "Hitbox & Trajectory Ghosting", "Auto-Sync Beat Marker Importer" };
-        for (int i = 0; i < 8; ++i) {
-            auto spr = ButtonSprite::create(names[i], "bigFont.fnt", "GJ_button_01.png", 0.42f); spr->setScale(0.72f);
-            auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ExtrasPopup::onTool));
-            btn->setTag(i); btn->setPosition({ (i % 2 == 0) ? -92.0f : 92.0f, 68.0f - (i / 2) * 44.0f }); m->addChild(btn);
-        }
+        for (int i = 0; i < 8; ++i) { auto spr = ButtonSprite::create(names[i], "bigFont.fnt", "GJ_button_01.png", 0.42f); spr->setScale(0.72f); auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ExtrasPopup::onTool)); btn->setTag(i); btn->setPosition({ (i % 2 == 0) ? -92.0f : 92.0f, 68.0f - (i / 2) * 44.0f }); m->addChild(btn); }
         return true;
     }
     void onTool(CCObject* s) { int id = s->getTag(); this->onClose(nullptr); runExtraTool(id); }
@@ -140,3 +113,6 @@ protected:
     TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
     bool init() {
         if (!Popup::init(370.0f, 225.0f)) return false;
+        this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
+        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
+        row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
