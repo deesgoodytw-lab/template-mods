@@ -68,7 +68,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                // Object 211 is a full 30x30 solid block; Color ID 1 (Red) + HSV fills it with vibrant color
                 if (auto* obj = ed->createObject(211, { 210.0f + (x + (run - 1) * 0.5f) * step, 135.0f + (outH - 1 - y) * step }, false)) {
                     obj->setScaleX(scale * run * 1.03f); obj->setScaleY(scale * 1.04f); obj->m_zLayer = ZLayer::B2;
                     auto hsv = rgbToGJHsv(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
@@ -118,4 +117,3 @@ public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
-class $modify(GifEditorUI, EditorUI) {
