@@ -42,17 +42,14 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) { Notification::create("Invalid GIF/Image!", NotificationIcon::Error)->show(); return; }
 
-    int outW = w, outH = h;
-    if (cfg.autoFit && !cfg.nativeRes) { outW = cfg.unlock ? 180 : 128; outH = std::max(1, (int)std::round((float)h * ((float)outW / w))); }
-    else if (!cfg.nativeRes) { outW = std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160); outH = std::max(1, (int)std::round((float)h * ((float)outW / w))); }
+    int outW = cfg.nativeRes ? w : (cfg.autoFit ? (cfg.unlock ? 180 : 128) : std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160));
+    int outH = cfg.nativeRes ? h : std::max(1, (int)std::round((float)h * ((float)outW / w)));
     int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 35));
     float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
     if (auto* cTrig = static_cast<EffectGameObject*>(ed->createObject(899, { 0.0f, 300.0f }, false))) { cTrig->m_triggerTargetColor = { 255, 0, 0 }; cTrig->m_targetColor = 1; cTrig->m_duration = 0.0f; }
-    if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) {
-        if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 0, 0 }; ca->m_toColor = { 255, 0, 0 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
-    }
+    if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 0, 0 }; ca->m_toColor = { 255, 0, 0 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
 
     std::vector<unsigned char> row(outW * 4);
     for (int i = 0; i < totalF; ++i) {
@@ -92,12 +89,10 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
 
 class GifPopup : public geode::Popup {
 protected:
-    TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr;
-    CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr, *m_fit = nullptr;
+    TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr, *m_fit = nullptr;
     bool init() {
         if (!Popup::init(370.0f, 255.0f)) return false;
-        this->setTitle("GIF & Image Importer (Color)");
-        auto sz = m_mainLayer->getContentSize();
+        this->setTitle("GIF & Image Importer (Color)"); auto sz = m_mainLayer->getContentSize();
         auto row = [&](const char* t, const char* d, float y, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.32f); l->setPosition({ sz.width / 2 - 75, y }); m_mainLayer->addChild(l); o = TextInput::create(90.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + 75, y }); m_mainLayer->addChild(o); };
         row("Custom Width (px):", "128", sz.height - 50, m_w); row("Max Frames:", "20", sz.height - 82, m_f); row("FPS Speed:", "12", sz.height - 114, m_fps);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
@@ -117,3 +112,7 @@ public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
+class $modify(GifEditorUI, EditorUI) {
+    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
