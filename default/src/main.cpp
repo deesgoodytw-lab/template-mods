@@ -43,26 +43,9 @@ static void importGifToEditor(LevelEditorLayer* editor, const std::filesystem::p
     int* delays = nullptr;
     int width = 0, height = 0, frames = 0, comp = 0;
 
-    unsigned char* data = stbi_load_gif_from_memory(
-        buffer.data(),
-        static_cast<int>(buffer.size()),
-        &delays,
-        &width,
-        &height,
-        &frames,
-        &comp,
-        4
-    );
-
+    unsigned char* data = stbi_load_gif_from_memory(buffer.data(), static_cast<int>(buffer.size()), &delays, &width, &height, &frames, &comp, 4);
     if (!data) {
-        data = stbi_load_from_memory(
-            buffer.data(),
-            static_cast<int>(buffer.size()),
-            &width,
-            &height,
-            &comp,
-            4
-        );
+        data = stbi_load_from_memory(buffer.data(), static_cast<int>(buffer.size()), &width, &height, &comp, 4);
         frames = 1;
     }
 
@@ -81,12 +64,10 @@ static void importGifToEditor(LevelEditorLayer* editor, const std::filesystem::p
     }
 
     int framesToBuild = settings.unlockLimits ? frames : std::min(frames, std::clamp(settings.maxFrames, 1, 40));
-
     float startX = 360.0f;
     float startY = 165.0f;
     float spacing = 30.0f * settings.pixelScale;
     size_t frameStride = static_cast<size_t>(width) * height * 4;
-
     int totalObjectsPlaced = 0;
 
     for (int f = 0; f < framesToBuild; ++f) {
@@ -94,22 +75,15 @@ static void importGifToEditor(LevelEditorLayer* editor, const std::filesystem::p
         const unsigned char* framePtr = data + (f * frameStride);
 
         for (int y = 0; y < outH; ++y) {
-            int srcY = settings.fullNativeRes
-                ? y
-                : std::min(height - 1, static_cast<int>((static_cast<float>(y) / outH) * height));
-
+            int srcY = settings.fullNativeRes ? y : std::min(height - 1, static_cast<int>((static_cast<float>(y) / outH) * height));
             for (int x = 0; x < outW; ++x) {
-                int srcX = settings.fullNativeRes
-                    ? x
-                    : std::min(width - 1, static_cast<int>((static_cast<float>(x) / outW) * width));
-
+                int srcX = settings.fullNativeRes ? x : std::min(width - 1, static_cast<int>((static_cast<float>(x) / outW) * width));
                 size_t idx = (static_cast<size_t>(srcY) * width + srcX) * 4;
 
                 unsigned char r = framePtr[idx + 0];
                 unsigned char g = framePtr[idx + 1];
                 unsigned char b = framePtr[idx + 2];
                 unsigned char a = framePtr[idx + 3];
-
                 if (a < 100) continue;
 
                 float posX = startX + (x * spacing);
@@ -119,39 +93,31 @@ static void importGifToEditor(LevelEditorLayer* editor, const std::filesystem::p
                     pixelObj->setScale(settings.pixelScale);
                     pixelObj->m_zLayer = ZLayer::B2;
                     pixelObj->setColor({ r, g, b });
-
-                    if (framesToBuild > 1) {
-                        pixelObj->addToGroup(frameGroup);
-                    }
+                    if (framesToBuild > 1) pixelObj->addToGroup(frameGroup);
                     ++totalObjectsPlaced;
                 }
             }
         }
 
-        if (framesToBuild > 1) {
-            float frameTime = f * settings.frameDelay;
-            float triggerX = 300.0f + (frameTime * 311.58f);
-
-            if (f > 0) {
-                if (auto* initHide = static_cast<EffectGameObject*>(editor->createObject(1049, { 150.0f, 300.0f + (f * 15.0f) }, false))) {
-                    initHide->m_targetGroupID = frameGroup;
-                    initHide->m_activateGroup = false;
-                }
-                if (auto* showTrig = static_cast<EffectGameObject*>(editor->createObject(1049, { triggerX, 360.0f }, false))) {
-                    showTrig->m_targetGroupID = frameGroup;
-                    showTrig->m_activateGroup = true;
-                }
-                if (auto* hidePrev = static_cast<EffectGameObject*>(editor->createObject(1049, { triggerX, 390.0f }, false))) {
-                    hidePrev->m_targetGroupID = frameGroup - 1;
-                    hidePrev->m_activateGroup = false;
-                }
+        if (framesToBuild > 1 && f > 0) {
+            float triggerX = 300.0f + ((f * settings.frameDelay) * 311.58f);
+            if (auto* initHide = static_cast<EffectGameObject*>(editor->createObject(1049, { 150.0f, 300.0f + (f * 15.0f) }, false))) {
+                initHide->m_targetGroupID = frameGroup;
+                initHide->m_activateGroup = false;
+            }
+            if (auto* showTrig = static_cast<EffectGameObject*>(editor->createObject(1049, { triggerX, 360.0f }, false))) {
+                showTrig->m_targetGroupID = frameGroup;
+                showTrig->m_activateGroup = true;
+            }
+            if (auto* hidePrev = static_cast<EffectGameObject*>(editor->createObject(1049, { triggerX, 390.0f }, false))) {
+                hidePrev->m_targetGroupID = frameGroup - 1;
+                hidePrev->m_activateGroup = false;
             }
         }
     }
 
     if (delays) stbi_image_free(delays);
     stbi_image_free(data);
-
     editor->updateOptions();
 
     std::string msg = fmt::format("Imported {}x{} ({} frames, {} objs)!", outW, outH, framesToBuild, totalObjectsPlaced);
@@ -256,9 +222,14 @@ protected:
         settings.frameDelay = 1.0f / static_cast<float>(validFps);
 
         utils::file::FilePickOptions options;
-        options.filters = {
-            { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } }
-        };
-
+        options.filters = { { "GIF & Images", { "*.gif", "*.png", "*.jpg", "*.jpeg" } } };
         this->onClose(nullptr);
 
+        utils::file::pick(utils::file::PickMode::OpenFile, options).listen([settings](auto result) {
+            if (!result.isOk()) {
+                Notification::create("File selection canceled.", NotificationIcon::Warning)->show();
+                return;
+            }
+            auto path = result.unwrap();
+            if (auto* editor = LevelEditorLayer::get()) {
+                importGifToEditor(editor, path, settings);
