@@ -45,7 +45,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     if (!f.is_open()) { Notification::create("Cannot open file!", NotificationIcon::Error)->show(); return; }
     std::vector<unsigned char> buf(f.tellg()); f.seekg(0, std::ios::beg);
     if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return;
-
     int* delays = nullptr; int w = 0, h = 0, n = 0, c = 0;
     unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &delays, &w, &h, &n, &c, 4);
     if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
@@ -54,7 +53,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     int outW = w, outH = h;
     if (cfg.autoFit && !cfg.nativeRes) { outW = cfg.unlock ? 180 : 128; outH = std::max(1, (int)std::round((float)h * ((float)outW / w))); }
     else if (!cfg.nativeRes) { outW = std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160); outH = std::max(1, (int)std::round((float)h * ((float)outW / w))); }
-
     int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 35));
     float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.2f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
@@ -101,7 +99,6 @@ class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_fps = nullptr;
     CCMenuItemToggler *m_unl = nullptr, *m_nat = nullptr, *m_fit = nullptr;
-
     bool init() {
         if (!Popup::init(370.0f, 255.0f)) return false;
         this->setTitle("GIF & Image Importer (Smooth)");
@@ -120,7 +117,6 @@ protected:
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.75f), this, menu_selector(GifPopup::onPick));
         btn->setPosition({ 0, -82 }); m->addChild(btn); return true;
     }
-
     void onPick(CCObject*) {
         GifCfg cfg; cfg.autoFit = m_fit && m_fit->isToggled(); cfg.unlock = m_unl && m_unl->isToggled(); cfg.nativeRes = m_nat && m_nat->isToggled();
         int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()), fps = std::atoi(m_fps->getString().c_str());
