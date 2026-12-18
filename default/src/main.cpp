@@ -37,13 +37,16 @@ static int getColorChan(LevelEditorLayer* ed, unsigned char r, unsigned char g, 
     return chan;
 }
 
-static void setupSpawn(EffectGameObject* t, int grp, float delay, int self) {
+static void setupSpawn(GameObject* obj, int grp, float delay, int self) {
+    auto* t = static_cast<SpawnTriggerGameObject*>(obj);
     if (!t) return;
     t->m_targetGroupID = grp; t->m_spawnDelay = delay;
-    t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true; t->addToGroup(self);
+    t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true;
+    if (self > 0) t->addToGroup(self);
 }
 
-static void setupToggle(EffectGameObject* t, int grp, bool on, int self) {
+static void setupToggle(GameObject* obj, int grp, bool on, int self) {
+    auto* t = static_cast<EffectGameObject*>(obj);
     if (!t) return;
     t->m_targetGroupID = grp; t->m_activateGroup = on;
     t->m_isSpawnTriggered = true; t->m_isMultiTriggered = true;
@@ -107,13 +110,13 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                     initH->m_targetGroupID = frameGrp; initH->m_activateGroup = false;
                 }
             }
-            setupToggle(static_cast<EffectGameObject*>(ed->createObject(1049, { colX, 360.0f }, false)), frameGrp, true, stepGrp);
-            setupToggle(static_cast<EffectGameObject*>(ed->createObject(1049, { colX, 390.0f }, false)), prevFrame, false, stepGrp);
-            setupSpawn(static_cast<EffectGameObject*>(ed->createObject(1268, { colX, 420.0f }, false)), nextStep, cfg.delay, stepGrp);
+            setupToggle(ed->createObject(1049, { colX, 360.0f }, false), frameGrp, true, stepGrp);
+            setupToggle(ed->createObject(1049, { colX, 390.0f }, false), prevFrame, false, stepGrp);
+            setupSpawn(ed->createObject(1268, { colX, 420.0f }, false), nextStep, cfg.delay, stepGrp);
         }
     }
     if (totalF > 1) {
-        if (auto* st = static_cast<EffectGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) {
+        if (auto* st = static_cast<SpawnTriggerGameObject*>(ed->createObject(1268, { 60.0f, 360.0f }, false))) {
             st->m_targetGroupID = 300; st->m_spawnDelay = 0.0f;
         }
     }
