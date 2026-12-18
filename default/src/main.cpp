@@ -138,5 +138,7 @@ public:
 class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) {
         if (!EditorUI::init(ed)) return false;
-        auto sz = CCDirector::sharedDirector()->getWinSize();
         auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), nullptr, menu_selector(GifPopup::onBtn));
+        auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true;
+    }
+};
