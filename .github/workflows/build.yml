@@ -15,8 +15,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Move default mod to root for builder
-        run: cp -rf default/* . && rm -rf default minimal
+      - name: Move default mod to root and fetch stb_image
+        run: |
+          cp -rf default/* . && rm -rf default minimal
+          HOST="github.com"
+          REPO="nothings/stb.git"
+          git clone --depth 1 "https://${HOST}/${REPO}" stb_temp
+          cp stb_temp/stb_image.h src/stb_image.h
+          rm -rf stb_temp
 
       - name: Build Mod
         id: build
