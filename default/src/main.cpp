@@ -47,10 +47,10 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     int outW = cfg.nativeRes ? w : (cfg.autoFit ? (cfg.unlock ? 180 : 128) : std::clamp(cfg.width, 8, cfg.unlock ? 512 : 160));
     int outH = cfg.nativeRes ? h : std::max(1, (int)std::round((float)h * ((float)outW / w)));
     int totalF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 35));
-    float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * scale;
+    // Object 917 is 7.5x7.5 units natively (4x smaller than 211), so multiply scale by 4.0f to fill seamlessly
+    float baseScale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.5f * baseScale, s917 = baseScale * 4.0f;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
-    // Build native GD object string (zero crashes, true RGB via Color 1 Red + HSV)
     std::string lvl = "1,899,2,0,3,300,7,255,8,0,9,0,10,0,23,1;";
     std::vector<unsigned char> row(outW * 4);
 
@@ -70,8 +70,8 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 float px = 210.0f + (x + (run - 1) * 0.5f) * step, py = 135.0f + (outH - 1 - y) * step;
                 std::string hsv = rgbToHsvStr(row[x * 4], row[x * 4 + 1], row[x * 4 + 2]);
                 std::string grp = (totalF > 1) ? fmt::format(",57,{}", fg) : "";
-                // Object 211 with Color 1 + HSV (41=1,43=hsv for Base; 42=1,44=hsv for Detail)
-                lvl += fmt::format("1,211,2,{:.2f},3,{:.2f},21,1,22,1,41,1,42,1,43,{},44,{},128,{:.3f},129,{:.3f}{};", px, py, hsv, hsv, scale * run * 1.03f, scale * 1.04f, grp);
+                // Object 917 is a pure white solid fill square with zero black interior
+                lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,1,41,1,43,{},128,{:.3f},129,{:.3f}{};", px, py, hsv, s917 * run * 1.03f, s917 * 1.04f, grp);
                 ++placed; x += run;
             }
         }
@@ -120,3 +120,4 @@ class $modify(GifEditorUI, EditorUI) {
     bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
     void onBtn(CCObject*) { GifPopup::create()->show(); }
 };
+
