@@ -24,10 +24,7 @@ static ccHSVValue rgbToGJHsv(unsigned char r, unsigned char g, unsigned char b) 
         else h = 60.0f * (((rf - gf) / diff) + 4.0f);
     }
     if (h < 0.0f) h += 360.0f;
-    float gjH = (h > 180.0f) ? (h - 360.0f) : h;
-    float gjS = (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f);
-    float gjV = cmax - 1.0f;
-    return { gjH, gjS, gjV, false, false };
+    return { (h > 180.0f) ? (h - 360.0f) : h, (cmax <= 0.0001f) ? -1.0f : ((diff / cmax) - 1.0f), cmax - 1.0f, false, false };
 }
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
@@ -60,7 +57,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     float scale = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), step = 29.2f * scale;
     size_t stride = (size_t)w * h * 4; int placed = 0;
 
-    // Set Color Channel 1 to Pure Red (255,0,0) so GD HSV shifts Hue/Sat/Val into any RGB color
     if (ed->m_levelSettings && ed->m_levelSettings->m_effectManager) {
         if (auto* ca = ed->m_levelSettings->m_effectManager->getColorAction(1)) { ca->m_fromColor = { 255, 0, 0 }; ca->m_toColor = { 255, 0, 0 }; ca->m_fromOpacity = 1.0f; ca->m_toOpacity = 1.0f; }
     }
