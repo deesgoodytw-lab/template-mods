@@ -6,11 +6,11 @@
 		"mac": "2.2091",
 		"ios": "2.2091"
 	},
-	"id": "deesgoodytw-lab.my-first-mod",
-	"name": "My First Mod",
+	"id": "deesgoodytw-lab.gif-importer",
+	"name": "GIF Importer",
 	"version": "v1.0.0",
 	"developer": "deesgoodytw-lab",
-	"description": "My custom Geometry Dash mod",
+	"description": "Import animated GIFs and images directly into the Geometry Dash Level Editor.",
 	"dependencies": {
 		"geode.node-ids": ">=v1.23.3"
 	}
