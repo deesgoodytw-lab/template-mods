@@ -163,8 +163,10 @@ struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
         m_fields->portals.clear();
         if (m_objects) {
             for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
-                if (obj && obj->m_objectID == 1268 && obj->m_targetGroupID == 995) {
-                    m_fields->portals.push_back(obj->getPosition());
+                if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
+                    if (eff->m_objectID == 1268 && eff->m_targetGroupID == 995) {
+                        m_fields->portals.push_back(eff->getPosition());
+                    }
                 }
             }
         }
