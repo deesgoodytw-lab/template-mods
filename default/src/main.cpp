@@ -86,8 +86,7 @@ static void runExtra(int id) {
 class ExtrasPopup : public geode::Popup {
 protected:
     bool init() {
-        if (!Popup::init(400.0f, 275.0f)) return false;
-        this->setTitle("Creator Extras"); auto sz = m_mainLayer->getContentSize(); auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
+        if (!Popup::init(400.0f, 275.0f)) return false; this->setTitle("Creator Extras"); auto sz = m_mainLayer->getContentSize(); auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
         const char* names[8] = { "Trigger Timeline Visualizer", "Group ID Dependency Graph", "Smart Layer & Palette Presets", "Gradient & Shading Generator", "Parametric Curve & Spline Builder", "Object Density & Shader Heatmap", "Hitbox & Trajectory Ghosting", "Auto-Sync Beat Marker Importer" };
         for (int i = 0; i < 8; ++i) { auto spr = ButtonSprite::create(names[i], "bigFont.fnt", "GJ_button_01.png", 0.42f); spr->setScale(0.72f); auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ExtrasPopup::onTool)); btn->setTag(i); btn->setPosition({ (i % 2 == 0) ? -92.0f : 92.0f, 68.0f - (i / 2) * 44.0f }); m->addChild(btn); }
         return true;
@@ -101,8 +100,7 @@ class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
     bool init() {
-        if (!Popup::init(370.0f, 225.0f)) return false;
-        this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
+        if (!Popup::init(370.0f, 225.0f)) return false; this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
         auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
         row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
@@ -112,3 +110,9 @@ protected:
         auto ext = CCMenuItemSpriteExtra::create(ButtonSprite::create("Extras", "goldFont.fnt", "GJ_button_04.png", 0.72f), this, menu_selector(GifPopup::onExt)); ext->setPosition({ 95, -58 }); m->addChild(ext); return true;
     }
     void onExt(CCObject*) { auto p = ExtrasPopup::create(); this->onClose(nullptr); p->show(); }
+    void onPick(CCObject*) { GifCfg cfg; cfg.fit = m_fit && m_fit->isToggled(); cfg.unl = m_unl && m_unl->isToggled(); int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()); cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96); cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20); utils::file::FilePickOptions opts; this->onClose(nullptr); async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); }); }
+public:
+    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
+};
+
+struct GifEditorUI : Modify<GifEditorUI, EditorUI> { bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; } void onBtn(CCObject*) { auto p = GifPopup::create(); p->show(); } };
