@@ -3,6 +3,7 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCHttpClient.hpp>
 #include <Geode/modify/EditorUI.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/async.hpp>
@@ -130,6 +131,66 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
+
+static void placeModePortal(LevelEditorLayer* ed) {
+    if (!ed) return;
+    float px = 300.0f, py = 165.0f;
+    if (ed->m_objectLayer) {
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        auto center = ed->m_objectLayer->convertToNodeSpace({ win.width * 0.5f, win.height * 0.5f });
+        px = std::max(120.0f, std::round(center.x / 30.0f) * 30.0f + 15.0f);
+        py = std::max(135.0f, std::round(center.y / 30.0f) * 30.0f + 15.0f);
+    }
+    std::string pStr = fmt::format(
+        "1,899,2,0,3,345,7,0,8,245,9,255,10,0,23,995;"
+        "1,1268,2,{:.1f},3,{:.1f},51,995,63,0,87,1;"
+        "1,1708,2,{:.1f},3,{:.1f},21,995,22,995,32,1.35,57,995;"
+        "1,1707,2,{:.1f},3,{:.1f},21,995,22,995,32,1.15,57,995;",
+        px, py, px, py, px, py
+    );
+    ed->createObjectsFromString(pStr, true, true);
+    ed->updateOptions();
+    Notification::create("Placed Platformer <-> Classic Portal!", NotificationIcon::Success)->show();
+}
+struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
+    struct Fields {
+        std::vector<CCPoint> portals;
+        float cooldown = 0.0f;
+    };
+
+    bool init(GJGameLevel* lvl, bool useReplay, bool dontCreateObjects) {
+        if (!PlayLayer::init(lvl, useReplay, dontCreateObjects)) return false;
+        m_fields->portals.clear();
+        if (m_objects) {
+            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
+                if (obj && obj->m_objectID == 1268 && obj->m_targetGroupID == 995) {
+                    m_fields->portals.push_back(obj->getPosition());
+                }
+            }
+        }
+        return true;
+    }
+
+    void postUpdate(float dt) {
+        PlayLayer::postUpdate(dt);
+        if (m_fields->portals.empty() || !m_player1) return;
+        if (m_fields->cooldown > 0.0f) { m_fields->cooldown -= dt; return; }
+        auto pPos = m_player1->getPosition();
+        for (auto const& pt : m_fields->portals) {
+            if (std::abs(pPos.x - pt.x) < 24.0f && std::abs(pPos.y - pt.y) < 48.0f) {
+                m_fields->cooldown = 0.75f;
+                bool nextPlat = !m_isPlatformer;
+                m_isPlatformer = nextPlat;
+                if (m_levelSettings) m_levelSettings->m_platformerMode = nextPlat;
+                m_player1->togglePlatformerMode(nextPlat);
+                if (m_player2) m_player2->togglePlatformerMode(nextPlat);
+                if (m_uiLayer) m_uiLayer->togglePlatformerMode(nextPlat);
+                break;
+            }
+        }
+    }
+};
+
 class ToolsPopup : public geode::Popup {
 protected:
     TextInput* m_url = nullptr;
@@ -212,8 +273,8 @@ protected:
     CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
 
     bool init() {
-        if (!Popup::init(395.0f, 225.0f)) return false;
-        this->setTitle("GIF & Image Importer");
+        if (!Popup::init(415.0f, 245.0f)) return false;
+        this->setTitle("GIF Importer & Mode Portal");
         auto sz = m_mainLayer->getContentSize();
 
         auto row = [&](const char* t, const char* d, float x, CommonFilter flt, TextInput*& o) {
@@ -227,9 +288,9 @@ protected:
             o->setPosition({ sz.width / 2 + x + 28, sz.height - 58 });
             m_mainLayer->addChild(o);
         };
-        row("Width:", "96", -125, CommonFilter::Uint, m_w);
+        row("Width:", "96", -130, CommonFilter::Uint, m_w);
         row("Frames:", "20", -5, CommonFilter::Uint, m_f);
-        row("Speed:", "1.0", 118, CommonFilter::Float, m_s);
+        row("Speed:", "1.0", 122, CommonFilter::Float, m_s);
 
         auto m = CCMenu::create();
         m->setPosition({ sz.width / 2, sz.height / 2 });
@@ -238,23 +299,28 @@ protected:
         auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) {
             o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f);
             o->toggle(on);
-            o->setPosition({ x, 2 });
+            o->setPosition({ x, 8 });
             m->addChild(o);
             auto l = CCLabelBMFont::create(t, "bigFont.fnt");
             l->setScale(0.25f);
             l->setAnchorPoint({ 0, 0.5f });
-            l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + 2 });
+            l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + 8 });
             m_mainLayer->addChild(l);
         };
         tog("Auto-Fit", -135, true, m_fit);
         tog("Unlock Limits", 15, false, m_unl);
 
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.65f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ -78, -58 }); m->addChild(btn);
-        auto trBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GDPS / Share", "goldFont.fnt", "GJ_button_04.png", 0.65f), this, menu_selector(GifPopup::onTools));
-        trBtn->setPosition({ 92, -58 }); m->addChild(trBtn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.62f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ -88, -42 }); m->addChild(btn);
+
+        auto portalBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Mode Portal", "goldFont.fnt", "GJ_button_02.png", 0.62f), this, menu_selector(GifPopup::onPortal));
+        portalBtn->setPosition({ 94, -42 }); m->addChild(portalBtn);
+
+        auto trBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GDPS / Share", "goldFont.fnt", "GJ_button_04.png", 0.55f), this, menu_selector(GifPopup::onTools));
+        trBtn->setPosition({ 0, -90 }); m->addChild(trBtn);
         return true;
     }
+    void onPortal(CCObject*) { this->onClose(nullptr); placeModePortal(LevelEditorLayer::get()); }
     void onTools(CCObject*) { this->onClose(nullptr); ToolsPopup::create()->show(); }
     void onPick(CCObject*) {
         GifCfg cfg;
@@ -296,12 +362,3 @@ struct ServerHook : Modify<ServerHook, CCHttpClient> {
 struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
     bool init(LevelEditorLayer* ed) {
         if (!EditorUI::init(ed)) return false;
-        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
-        auto m = CCMenu::create();
-        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
-        m->addChild(btn);
-        this->addChild(m, 10);
-        return true;
-    }
-    void onBtn(CCObject*) { GifPopup::create()->show(); }
-};
