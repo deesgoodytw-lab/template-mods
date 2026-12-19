@@ -330,7 +330,6 @@ protected:
 public:
     static ToolsPopup* create() { auto r = new ToolsPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
@@ -395,3 +394,67 @@ protected:
         int f = std::atoi(m_f->getString().c_str());
         float s = std::atof(m_s->getString().c_str());
         cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96);
+        cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
+        cfg.spd = (s > 0.05f) ? s : 1.0f;
+        return cfg;
+    }
+
+    void onTools(CCObject*) { this->onClose(nullptr); ToolsPopup::create()->show(); }
+
+    void onPick(CCObject*) {
+        GifCfg cfg = readCfg();
+        utils::file::FilePickOptions opts;
+        this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
+        });
+    }
+
+    void onPickColor(CCObject*) {
+        GifCfg cfg = readCfg();
+        utils::file::FilePickOptions opts;
+        this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) {
+                auto cols = extractTopColors(opt.value());
+                if (cols.empty()) {
+                    if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
+                } else {
+                    ColorSelectPopup::create(opt.value(), cfg, cols)->show();
+                }
+            }
+        });
+    }
+
+public:
+    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
+};
+
+struct ServerHook : Modify<ServerHook, CCHttpClient> {
+    void send(CCHttpRequest* req) {
+        std::string custom = Mod::get()->getSavedValue<std::string>("gdps_url", "");
+        if (!custom.empty() && req) {
+            std::string url = req->getUrl();
+            std::string needle = std::string("boomlings.") + "com/database";
+            size_t pos = url.find(needle);
+            if (pos != std::string::npos) {
+                std::string tail = url.substr(pos + needle.size());
+                req->setUrl((custom + tail).c_str());
+            }
+        }
+        CCHttpClient::send(req);
+    }
+};
+
+struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
+    bool init(LevelEditorLayer* ed) {
+        if (!EditorUI::init(ed)) return false;
+        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
+        auto m = CCMenu::create();
+        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
+        m->addChild(btn);
+        this->addChild(m, 10);
+        return true;
+    }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
