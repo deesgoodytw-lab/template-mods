@@ -27,9 +27,10 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     int k = (qr << 16) | (qg << 8) | qb;
     auto it = pal.find(k);
     if (it != pal.end()) return it->second;
-    int ch = (nc <= 975) ? nc++ : 10;
+    int ch = (nc <= 890) ? nc++ : 10;
     pal[k] = ch;
-    ts += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (ch % 300), qr, qg, qb, ch);
+    float tx = 2.0f + (ch % 20) * 0.5f;
+    ts += fmt::format("1,899,2,{:.1f},3,{},7,{},8,{},9,{},10,0,23,{};", tx, 300 + (ch % 300), qr, qg, qb, ch);
     return ch;
 }
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
@@ -92,36 +93,34 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 if (vis[cell] || grid[cell * 4 + 3] < 100) continue;
                 const unsigned char* baseCol = &grid[cell * 4];
 
-                int rw = 1;
-                while (x + rw < outW) {
-                    size_t nc2 = (size_t)y * outW + (x + rw);
-                    if (vis[nc2] || grid[nc2 * 4 + 3] < 100 || !sameCol(baseCol, &grid[nc2 * 4])) break;
-                    ++rw;
-                }
-
-                int rh = 1;
-                while (y + rh < outH) {
+                int sz = 1;
+                while (x + sz < outW && y + sz < outH) {
                     bool ok = true;
-                    for (int dx = 0; dx < rw; ++dx) {
-                        size_t nc2 = (size_t)(y + rh) * outW + (x + dx);
-                        if (vis[nc2] || grid[nc2 * 4 + 3] < 100 || !sameCol(baseCol, &grid[nc2 * 4])) { ok = false; break; }
+                    for (int d = 0; d <= sz; ++d) {
+                        size_t c1 = (size_t)(y + sz) * outW + (x + d);
+                        size_t c2 = (size_t)(y + d) * outW + (x + sz);
+                        if (vis[c1] || vis[c2] || grid[c1 * 4 + 3] < 100 || grid[c2 * 4 + 3] < 100 ||
+                            !sameCol(baseCol, &grid[c1 * 4]) || !sameCol(baseCol, &grid[c2 * 4])) {
+                            ok = false;
+                            break;
+                        }
                     }
                     if (!ok) break;
-                    ++rh;
+                    ++sz;
                 }
 
-                for (int dy = 0; dy < rh; ++dy)
-                    for (int dx = 0; dx < rw; ++dx)
+                for (int dy = 0; dy < sz; ++dy)
+                    for (int dx = 0; dx < sz; ++dx)
                         vis[(size_t)(y + dy) * outW + (x + dx)] = 1;
 
                 int ch = getChan(baseCol[0], baseCol[1], baseCol[2], pal, nc, lvl);
+                float uScale = s9 * sz * 1.02f;
                 lvl += fmt::format(
-                    "1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};",
-                    210.0f + (x + (rw - 1) * 0.5f) * st,
-                    135.0f + (outH - 1 - (y + (rh - 1) * 0.5f)) * st,
+                    "1,917,2,{:.2f},3,{:.2f},21,{},22,{},32,{:.3f}{};",
+                    210.0f + (x + (sz - 1) * 0.5f) * st,
+                    135.0f + (outH - 1 - (y + (sz - 1) * 0.5f)) * st,
                     ch, ch,
-                    s9 * rw * 1.02f,
-                    s9 * rh * 1.02f,
+                    uScale,
                     (totF > 1) ? fmt::format(",57,{}", fg) : ""
                 );
             }
