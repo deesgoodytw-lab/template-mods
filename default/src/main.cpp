@@ -1,6 +1,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include <Geode/Geode.hpp>
+#include <Geode/modify/CCHttpClient.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -129,6 +130,80 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
+class ToolsPopup : public geode::Popup {
+protected:
+    TextInput* m_url = nullptr;
+    bool init() {
+        if (!Popup::init(370.0f, 210.0f)) return false;
+        this->setTitle("Level Transfer & GDPS Switcher");
+        auto sz = m_mainLayer->getContentSize();
+        m_url = TextInput::create(310.0f, "Custom Server URL (https://...)");
+        m_url->setCommonFilter(CommonFilter::Any);
+        m_url->setMaxCharCount(160);
+        m_url->setString(Mod::get()->getSavedValue<std::string>("gdps_url", ""));
+        m_url->setPosition({ sz.width / 2, sz.height - 55 });
+        m_mainLayer->addChild(m_url);
+
+        auto m = CCMenu::create();
+        m->setPosition({ sz.width / 2, sz.height / 2 });
+        m_mainLayer->addChild(m);
+
+        auto addBtn = [&](const char* t, const char* bg, float x, float y, SEL_MenuHandler cb) {
+            auto b = CCMenuItemSpriteExtra::create(ButtonSprite::create(t, "goldFont.fnt", bg, 0.58f), this, cb);
+            b->setPosition({ x, y }); m->addChild(b);
+        };
+        addBtn("Save Server", "GJ_button_01.png", -82, 0, menu_selector(ToolsPopup::onSaveUrl));
+        addBtn("Reset GD", "GJ_button_06.png", 82, 0, menu_selector(ToolsPopup::onResetUrl));
+        addBtn("Export Level", "GJ_button_04.png", -82, -56, menu_selector(ToolsPopup::onExport));
+        addBtn("Import Level", "GJ_button_02.png", 82, -56, menu_selector(ToolsPopup::onImport));
+        return true;
+    }
+    void onSaveUrl(CCObject*) {
+        std::string u = m_url->getString();
+        while (!u.empty() && u.back() == '/') u.pop_back();
+        Mod::get()->setSavedValue("gdps_url", u);
+        Notification::create("Server URL Saved! Restart GD to apply.", NotificationIcon::Success)->show();
+    }
+    void onResetUrl(CCObject*) {
+        Mod::get()->setSavedValue<std::string>("gdps_url", "");
+        m_url->setString("");
+        Notification::create("Reset to Official GD Servers!", NotificationIcon::Info)->show();
+    }
+    void onExport(CCObject*) {
+        auto* ed = LevelEditorLayer::get();
+        if (!ed || !ed->m_level) return;
+        std::string data = ed->getLevelString();
+        std::string name = ed->m_level->m_levelName.empty() ? "exported_level.txt" : (ed->m_level->m_levelName + ".txt");
+        utils::file::FilePickOptions opts;
+        opts.defaultPath = name;
+        this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::SaveFile, opts), [data](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) {
+                std::ofstream out(opt.value().native(), std::ios::binary);
+                if (out.is_open()) { out << data; Notification::create("Level Exported!", NotificationIcon::Success)->show(); }
+            }
+        });
+    }
+    void onImport(CCObject*) {
+        utils::file::FilePickOptions opts;
+        this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) {
+                std::ifstream in(opt.value().native(), std::ios::binary);
+                if (!in.is_open()) return;
+                std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (auto* ed = LevelEditorLayer::get()) {
+                    ed->createObjectsFromString(data, true, true);
+                    ed->updateOptions();
+                    Notification::create("Level Imported!", NotificationIcon::Success)->show();
+                }
+            }
+        });
+    }
+public:
+    static ToolsPopup* create() { auto r = new ToolsPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
+};
+
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
@@ -172,16 +247,13 @@ protected:
         tog("Auto-Fit", -135, true, m_fit);
         tog("Unlock Limits", 15, false, m_unl);
 
-        auto btn = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.72f),
-            this,
-            menu_selector(GifPopup::onPick)
-        );
-        btn->setPosition({ 0, -58 });
-        m->addChild(btn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.65f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ -78, -58 }); m->addChild(btn);
+        auto trBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GDPS / Share", "goldFont.fnt", "GJ_button_04.png", 0.65f), this, menu_selector(GifPopup::onTools));
+        trBtn->setPosition({ 92, -58 }); m->addChild(trBtn);
         return true;
     }
-
+    void onTools(CCObject*) { this->onClose(nullptr); ToolsPopup::create()->show(); }
     void onPick(CCObject*) {
         GifCfg cfg;
         cfg.fit = m_fit && m_fit->isToggled();
@@ -196,31 +268,31 @@ protected:
         utils::file::FilePickOptions opts;
         this->onClose(nullptr);
         async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
-            if (res.isOk()) {
-                if (auto opt = res.unwrap()) {
-                    if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
-                }
-            }
+            if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
         });
     }
-
 public:
-    static GifPopup* create() {
-        auto r = new GifPopup();
-        if (r && r->init()) { r->autorelease(); return r; }
-        CC_SAFE_DELETE(r);
-        return nullptr;
+    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
+};
+
+struct ServerHook : Modify<ServerHook, CCHttpClient> {
+    void send(CCHttpRequest* req) {
+        std::string custom = Mod::get()->getSavedValue<std::string>("gdps_url", "");
+        if (!custom.empty() && req) {
+            std::string url = req->getUrl();
+            const std::string target = "https://boomlings.com";
+            const std::string targetHttp = "http://boomlings.com";
+            if (url.rfind(target, 0) == 0) req->setUrl((custom + url.substr(target.size())).c_str());
+            else if (url.rfind(targetHttp, 0) == 0) req->setUrl((custom + url.substr(targetHttp.size())).c_str());
+        }
+        CCHttpClient::send(req);
     }
 };
 
 struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
     bool init(LevelEditorLayer* ed) {
         if (!EditorUI::init(ed)) return false;
-        auto btn = CCMenuItemSpriteExtra::create(
-            CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small),
-            this,
-            menu_selector(GifEditorUI::onBtn)
-        );
+        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
         auto m = CCMenu::create();
         m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
         m->addChild(btn);
