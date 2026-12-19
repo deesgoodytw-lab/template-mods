@@ -37,8 +37,8 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) return;
 
-    int maxDef = cfg.is3D ? 72 : 96, maxCap = cfg.is3D ? 110 : 140;
-    int outW = cfg.fit ? (cfg.unl ? 120 : maxDef) : std::clamp(cfg.w, 8, cfg.unl ? 400 : maxCap);
+    int maxDef = cfg.is3D ? 68 : 96, maxCap = cfg.is3D ? 105 : 140;
+    int outW = cfg.fit ? (cfg.unl ? 110 : maxDef) : std::clamp(cfg.w, 8, cfg.unl ? 400 : maxCap);
     int outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
     int totF = cfg.unl ? n : std::min(n, std::clamp(cfg.f, 1, 30));
     float bs = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), st = 29.5f * bs, s9 = bs * 4.0f;
@@ -62,11 +62,14 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 std::string grpStr = (totF > 1) ? fmt::format(",57,{}", fg) : "";
                 if (cfg.is3D) {
                     float lum = (0.3f * r + 0.59f * g + 0.11f * b) / 255.0f;
-                    int layers = (lum > 0.65f) ? 3 : ((lum > 0.3f) ? 2 : 1);
+                    int layers = (lum > 0.55f) ? 4 : ((lum > 0.25f) ? 3 : 2);
                     for (int L = 0; L < layers; ++L) {
-                        float shade = (L == layers - 1) ? 1.0f : (0.52f + L * 0.22f);
-                        int ch = getChan((unsigned char)(r * shade), (unsigned char)(g * shade), (unsigned char)(b * shade), pal, nc, lvl);
-                        float off = (layers - 1 - L) * st * 0.55f;
+                        float shade = (L == layers - 1) ? 1.05f : (0.28f + L * 0.22f);
+                        unsigned char cr = (unsigned char)std::min(255, (int)(r * shade));
+                        unsigned char cg = (unsigned char)std::min(255, (int)(g * shade));
+                        unsigned char cb = (unsigned char)std::min(255, (int)(b * shade));
+                        int ch = getChan(cr, cg, cb, pal, nc, lvl);
+                        float off = (layers - 1 - L) * st * 1.45f;
                         lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},25,{},32,{:.3f},128,{:.3f},129,{:.3f}{};", bx - off, by - off, ch, ch, 10 + L * 2, s9 * 1.03f, s9 * run * 1.03f, s9 * 1.04f, grpStr);
                     }
                 } else {
@@ -101,7 +104,7 @@ protected:
         auto btn2d = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.65f), this, menu_selector(GifPopup::onPick2D)); btn2d->setPosition({ -82, -58 }); m->addChild(btn2d);
         auto btn3d = CCMenuItemSpriteExtra::create(ButtonSprite::create("3D GIF / Image", "goldFont.fnt", "GJ_button_02.png", 0.65f), this, menu_selector(GifPopup::onPick3D)); btn3d->setPosition({ 88, -58 }); m->addChild(btn3d); return true;
     }
-    void startPick(bool is3D) { GifCfg cfg; cfg.is3D = is3D; cfg.fit = m_fit && m_fit->isToggled(); cfg.unl = m_unl && m_unl->isToggled(); int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()); cfg.w = cfg.unl ? (w >= 4 ? w : 120) : (w >= 8 && w <= 140 ? w : 96); cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20); utils::file::FilePickOptions opts; this->onClose(nullptr); async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); }); }
+    void startPick(bool is3D) { GifCfg cfg; cfg.is3D = is3D; cfg.fit = m_fit && m_fit->isToggled(); cfg.unl = m_unl && m_unl->isToggled(); int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()); cfg.w = cfg.unl ? (w >= 4 ? w : 110) : (w >= 8 && w <= 140 ? w : 96); cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20); utils::file::FilePickOptions opts; this->onClose(nullptr); async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); }); }
     void onPick2D(CCObject*) { startPick(false); }
     void onPick3D(CCObject*) { startPick(true); }
 public:
