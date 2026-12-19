@@ -273,7 +273,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-
 struct SafeStatMultiplierHook : Modify<SafeStatMultiplierHook, GameStatsManager> {
     void incrementStat(const char* key, int amount) {
         int mult = getLootMult();
@@ -332,6 +331,7 @@ struct OptionalIconUnlockHook : Modify<OptionalIconUnlockHook, GameManager> {
         return GameManager::isColorUnlocked(id, type);
     }
 };
+
 struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
     struct Fields {
         CCSprite* skinSprite = nullptr;
@@ -385,7 +385,6 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
         setDefaultPartsVisible(false);
     }
 };
-
 class LootMultPopup : public geode::Popup {
 protected:
     TextInput* m_mult = nullptr;
@@ -672,7 +671,6 @@ public:
         return nullptr;
     }
 };
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr, *m_skinSz = nullptr;
@@ -790,10 +788,6 @@ protected:
         });
     }
 
-public:
-    static GifPopup* create() {
-        auto r = new GifPopup();
-        if (r && r->init()) { r->autorelease(); return r; }
 public:
     static GifPopup* create() {
         auto r = new GifPopup();
