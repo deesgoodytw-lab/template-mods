@@ -31,6 +31,7 @@ struct SoftNode {
     CCPoint vel = { 0.0f, 0.0f };
     float baseScaleX = 1.0f;
     float baseScaleY = 1.0f;
+    bool active = false;
 };
 
 static int quantKey(unsigned char r, unsigned char g, unsigned char b) {
@@ -73,6 +74,7 @@ static bool isKeySoft(int k, const GifCfg& cfg) {
     }
     return false;
 }
+
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -181,7 +183,7 @@ struct SoftBodyPlayHook : Modify<SoftBodyPlayHook, PlayLayer> {
                 if (!obj || !obj->m_groups) continue;
                 bool hasSoft = false;
                 for (int i = 0; i < obj->m_groupCount; ++i) {
-                    if (obj->m_groups[i] == 951) { hasSoft = true; break; }
+                    if ((*obj->m_groups)[i] == 951) { hasSoft = true; break; }
                 }
                 if (hasSoft) {
                     SoftNode sn;
@@ -226,14 +228,23 @@ struct SoftBodyPlayHook : Modify<SoftBodyPlayHook, PlayLayer> {
             n.off.y = std::clamp(n.off.y + n.vel.y * step, -18.0f, 18.0f);
 
             if (std::abs(n.off.x) > 0.02f || std::abs(n.off.y) > 0.02f) {
+                n.active = true;
                 n.obj->setPosition({ n.home.x + n.off.x, n.home.y + n.off.y });
                 float squish = std::clamp(std::abs(n.off.y) * 0.016f, 0.0f, 0.25f);
                 n.obj->setScaleX(n.baseScaleX * (1.0f + squish));
                 n.obj->setScaleY(n.baseScaleY * (1.0f - squish));
+            } else if (n.active) {
+                n.active = false;
+                n.off = { 0.0f, 0.0f };
+                n.vel = { 0.0f, 0.0f };
+                n.obj->setPosition(n.home);
+                n.obj->setScaleX(n.baseScaleX);
+                n.obj->setScaleY(n.baseScaleY);
             }
         }
     }
 };
+
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -335,6 +346,7 @@ public:
         return nullptr;
     }
 };
+
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
