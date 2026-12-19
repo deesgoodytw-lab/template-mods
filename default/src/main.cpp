@@ -26,9 +26,9 @@ struct GifCfg {
 
 struct SoftNode {
     GameObject* obj = nullptr;
-    CCPoint home = { 0.0f, 0.0f };
-    CCPoint off = { 0.0f, 0.0f };
-    CCPoint vel = { 0.0f, 0.0f };
+    CCPoint home = CCPoint{ 0.0f, 0.0f };
+    CCPoint off = CCPoint{ 0.0f, 0.0f };
+    CCPoint vel = CCPoint{ 0.0f, 0.0f };
     float baseScaleX = 1.0f;
     float baseScaleY = 1.0f;
     bool active = false;
@@ -74,7 +74,6 @@ static bool isKeySoft(int k, const GifCfg& cfg) {
     }
     return false;
 }
-
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -235,8 +234,8 @@ struct SoftBodyPlayHook : Modify<SoftBodyPlayHook, PlayLayer> {
                 n.obj->setScaleY(n.baseScaleY * (1.0f - squish));
             } else if (n.active) {
                 n.active = false;
-                n.off = { 0.0f, 0.0f };
-                n.vel = { 0.0f, 0.0f };
+                n.off = CCPoint{ 0.0f, 0.0f };
+                n.vel = CCPoint{ 0.0f, 0.0f };
                 n.obj->setPosition(n.home);
                 n.obj->setScaleX(n.baseScaleX);
                 n.obj->setScaleY(n.baseScaleY);
@@ -244,7 +243,6 @@ struct SoftBodyPlayHook : Modify<SoftBodyPlayHook, PlayLayer> {
         }
     }
 };
-
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -346,7 +344,6 @@ public:
         return nullptr;
     }
 };
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
