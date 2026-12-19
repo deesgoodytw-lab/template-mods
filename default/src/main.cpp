@@ -6,6 +6,7 @@
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
+#include <Geode/modify/MenuLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/ui/Popup.hpp>
@@ -288,20 +289,21 @@ struct GdpsHttpHook : Modify<GdpsHttpHook, CCHttpClient> {
                 custom = "https://" + custom;
             }
             const std::string dbSuffix = "/database";
-            if (custom.size() > dbSuffix.size() &&
-                custom.compare(custom.size() - dbSuffix.size(), dbSuffix.size(), dbSuffix) == 0) {
-                custom.erase(custom.size() - dbSuffix.size());
+            if (custom.size() < dbSuffix.size() ||
+                custom.compare(custom.size() - dbSuffix.size(), dbSuffix.size(), dbSuffix) != 0) {
+                custom += dbSuffix;
             }
 
             std::string url = req->getUrl();
-            const char* targets[4] = {
-                "https://boomlings.com",
-                "http://boomlings.com",
-                "https://boomlings.com",
-                "http://boomlings.com"
+            std::string wHost = std::string("w") + "https://boomlings.com";
+            std::string bHost = "https://boomlings.com";
+            std::string targets[4] = {
+                "https://" + wHost,
+                "http://" + wHost,
+                "https://" + bHost,
+                "http://" + bHost
             };
-            for (const char* t : targets) {
-                std::string prefix(t);
+            for (const auto& prefix : targets) {
                 if (url.rfind(prefix, 0) == 0) {
                     url.replace(0, prefix.size(), custom);
                     req->setUrl(url.c_str());
@@ -434,8 +436,8 @@ protected:
         this->setTitle("GDPS / Server Switcher");
         auto sz = m_mainLayer->getContentSize();
 
-        auto lbl = CCLabelBMFont::create("Server Database URL:", "bigFont.fnt");
-        lbl->setScale(0.24f);
+        auto lbl = CCLabelBMFont::create("Server URL (auto-adds /database):", "bigFont.fnt");
+        lbl->setScale(0.22f);
         lbl->setPosition({ sz.width / 2, sz.height - 52 });
         m_mainLayer->addChild(lbl);
 
@@ -673,6 +675,25 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
     }
 };
 
+struct MenuServerBtnHook : Modify<MenuServerBtnHook, MenuLayer> {
+    bool init() {
+        if (!MenuLayer::init()) return false;
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        auto btn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("GDPS", "goldFont.fnt", "GJ_button_03.png", 0.55f),
+            this, menu_selector(MenuServerBtnHook::onOpenServer)
+        );
+        auto m = CCMenu::create();
+        m->setPosition({ 45.0f, win.height - 25.0f });
+        m->addChild(btn);
+        this->addChild(m, 20);
+        return true;
+    }
+
+    void onOpenServer(CCObject*) {
+        ServerSwitchPopup::create()->show();
+    }
+};
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -698,6 +719,7 @@ static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
     return res;
 }
+
 class GifColorSelectPopup : public geode::Popup {
 protected:
     asp::fs::Path m_path;
@@ -773,7 +795,6 @@ public:
         return nullptr;
     }
 };
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr, *m_skinSz = nullptr;
