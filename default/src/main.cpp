@@ -6,18 +6,22 @@
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
-#include <Geode/utils/web.hpp>
 #include <algorithm>
-#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace geode::prelude;
 
 struct GifCfg { int w = 96, f = 20; float d = 0.08f; bool unl = false, fit = true; };
+static bool s_brushOn = false;
+static int s_biome = 0, s_brushRad = 2;
+static std::set<std::pair<int, int>> s_painted;
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16; }
 
@@ -29,6 +33,41 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     return ch;
 }
 
+static void setupBiomePalette(LevelEditorLayer* ed, int b) {
+    std::string s;
+    if (b == 0) s = "1,899,2,0,3,270,7,28,8,34,9,48,10,0,23,401;1,899,2,0,3,285,7,55,8,68,9,92,10,0,23,402;1,899,2,0,3,300,7,0,8,240,9,255,10,0,23,403;1,1006,2,0,3,315,51,403,7,180,8,255,9,255,10,0.4,11,0.2,12,0.5;";
+    else if (b == 1) s = "1,899,2,0,3,270,7,14,8,12,9,32,10,0,23,401;1,899,2,0,3,285,7,255,8,25,9,145,10,0,23,402;1,899,2,0,3,300,7,0,8,255,9,215,10,0,23,403;1,1006,2,0,3,315,51,402,7,255,8,150,9,220,10,0.3,11,0.15,12,0.4;";
+    else s = "1,899,2,0,3,270,7,62,8,58,9,48,10,0,23,401;1,899,2,0,3,285,7,48,8,145,9,62,10,0,23,402;1,899,2,0,3,300,7,255,8,215,9,85,10,0,23,403;1,1006,2,0,3,315,51,403,7,255,8,245,9,170,10,0.6,11,0.3,12,0.7;";
+    ed->createObjectsFromString(s, true, true);
+}
+
+static void paintBiomeAt(LevelEditorLayer* ed, CCPoint worldPos) {
+    if (!ed) return;
+    if (s_painted.empty()) setupBiomePalette(ed, s_biome);
+    int cx = (int)std::floor(worldPos.x / 30.0f), cy = (int)std::floor(worldPos.y / 30.0f);
+    std::string lvl;
+    for (int dy = -s_brushRad; dy <= s_brushRad; ++dy) {
+        for (int dx = -s_brushRad; dx <= s_brushRad; ++dx) {
+            if (dx * dx + dy * dy > s_brushRad * s_brushRad) continue;
+            int gx = cx + dx, gy = cy + dy;
+            if (gy < 4 || !s_painted.insert({ gx, gy }).second) continue;
+            float px = gx * 30.0f + 15.0f, py = gy * 30.0f + 15.0f;
+            int rot = (std::rand() % 4) * 90;
+            lvl += fmt::format("1,1,2,{:.1f},3,{:.1f},6,{},21,401,22,402;", px, py, rot);
+            if ((gx + gy) % 2 == 0) lvl += fmt::format("1,917,2,{:.1f},3,{:.1f},6,{},21,402,22,402,128,1.15,129,1.15;", px + (std::rand() % 7 - 3), py + (std::rand() % 7 - 3), std::rand() % 360);
+            if (dy == s_brushRad || (dx * dx + (dy + 1) * (dy + 1) > s_brushRad * s_brushRad)) {
+                lvl += fmt::format("1,1888,2,{:.1f},3,{:.1f},6,{},21,403,128,1.3,129,0.7;", px, py + 15.0f, (std::rand() % 21) - 10);
+                if (std::rand() % 3 == 0) lvl += fmt::format("1,8,2,{:.1f},3,{:.1f},21,403,22,403,128,0.85,129,0.95;", px, py + 24.0f);
+            }
+            if (dy == -s_brushRad || (dx * dx + (dy - 1) * (dy - 1) > s_brushRad * s_brushRad)) {
+                int len = 1 + (std::rand() % 3);
+                for (int v = 1; v <= len; ++v) lvl += fmt::format("1,1753,2,{:.1f},3,{:.1f},6,180,21,402,128,0.75,129,1.0;", px, py - v * 22.0f);
+                if (std::rand() % 2 == 0) lvl += fmt::format("1,1888,2,{:.1f},3,{:.1f},6,180,21,403,128,1.1,129,0.8;", px, py - 18.0f);
+            }
+        }
+    }
+    if (!lvl.empty()) { ed->createObjectsFromString(lvl, true, true); ed->updateOptions(); }
+}
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate); if (!f.is_open()) return;
@@ -70,99 +109,50 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->createObjectsFromString(lvl, true, true); ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-static void sendGroqChat(std::string key, std::string model, std::string prompt) {
-    std::vector<matjson::Value> msgs;
-    msgs.push_back(matjson::makeObject({ { "role", "system" }, { "content",
-        "You are a Geometry Dash level-string generator. Output ONLY valid GD objects separated by semicolons, NO markdown, NO explanation. "
-        "Use solid blocks (ID 917: 1,917,2,x,3,y,21,chan,22,chan,128,sx,129,sy,57,grp;), Color triggers at X=0 (ID 899: 1,899,2,0,3,y,7,r,8,g,9,b,23,chan;), "
-        "Move triggers (ID 901: 1,901,2,x,3,y,51,grp,28,dx,29,dy,10,dur,30,1;), Rotate triggers (ID 1346: 1,1346,2,x,3,y,51,grp,68,deg,10,dur;), and Spawn loops (ID 1268). "
-        "Build around X=240..650, Y=120..360 using channels 10..40 and groups 10..40. Example: "
-        "1,899,2,0,3,270,7,0,8,255,9,220,23,10;1,917,2,300,3,210,21,10,22,10,128,4,129,4,57,10;1,901,2,240,3,330,51,10,28,120,29,60,10,1.5,30,4;" } }));
-    msgs.push_back(matjson::makeObject({ { "role", "user" }, { "content", "Build an animated GD scene for: " + prompt } }));
-    matjson::Value body = matjson::makeObject({ { "model", model }, { "messages", msgs }, { "temperature", 0.4 }, { "max_tokens", 2048 } });
-    std::string url = fmt::format("https://api.{}.com/openai/v1/chat/completions", "groq");
-    auto req = web::WebRequest();
-    req.header("Authorization", "Bearer " + key);
-    req.header("Content-Type", "application/json");
-    req.bodyJSON(body);
-    async::spawn(req.post(url), [model](web::WebResponse res) {
-        if (!res.ok()) {
-            std::string err = res.string().unwrapOr("No response body");
-            FLAlertLayer::create(fmt::format("Groq Error {}", res.code()).c_str(), err.substr(0, 220), "OK")->show();
-            return;
-        }
-        auto j = res.json(); if (!j.isOk()) return;
-        auto txt = j.unwrap()["choices"][0]["message"]["content"].asString();
-        if (!txt.isOk()) return;
-        std::string raw = txt.unwrap(), clean;
-        if (auto th = raw.find("</think>"); th != std::string::npos) raw = raw.substr(th + 8);
-        for (size_t p = 0; (p = raw.find("1,", p)) != std::string::npos; ) {
-            size_t end = raw.find(';', p); if (end == std::string::npos) break;
-            std::string seg = raw.substr(p, end - p + 1);
-            if (seg.find(",2,") != std::string::npos && seg.find(",3,") != std::string::npos) clean += seg;
-            p = end + 1;
-        }
-        if (clean.empty()) {
-            FLAlertLayer::create("AI Output Debug", raw.substr(0, 240), "OK")->show();
-            return;
-        }
-        if (auto* ed = LevelEditorLayer::get()) { ed->createObjectsFromString(clean, true, true); ed->updateOptions(); Notification::create(fmt::format("Built with {}!", model), NotificationIcon::Success)->show(); }
-    });
-}
+class BiomePopup : public geode::Popup {
+protected:
+    void updateLabel(CCLabelBMFont* l) {
+        const char* bNames[3] = { "Biome: Caverns", "Biome: Cyberpunk", "Biome: Overgrown Ruins" };
+        l->setString(fmt::format("{}  |  Size: {}", bNames[s_biome], s_brushRad).c_str());
+    }
+    bool init() {
+        if (!Popup::init(360.0f, 225.0f)) return false;
+        this->setTitle("Brush & Biome Terrain"); auto sz = m_mainLayer->getContentSize();
+        auto lbl = CCLabelBMFont::create("", "goldFont.fnt"); lbl->setScale(0.45f); lbl->setPosition({ sz.width / 2, sz.height - 55 }); lbl->setTag(99); m_mainLayer->addChild(lbl); updateLabel(lbl);
+        auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
+        auto addBtn = [&](const char* t, const char* bg, float x, float y, SEL_MenuHandler cb) {
+            auto b = CCMenuItemSpriteExtra::create(ButtonSprite::create(t, "bigFont.fnt", bg, 0.55f), this, cb);
+            b->setPosition({ x, y }); m->addChild(b);
+        };
+        addBtn("Switch Biome", "GJ_button_04.png", -80, 12, menu_selector(BiomePopup::onBiome));
+        addBtn("Brush Size +", "GJ_button_04.png", 80, 12, menu_selector(BiomePopup::onSize));
+        addBtn(s_brushOn ? "Brush: ON (Paint)" : "Brush: OFF", s_brushOn ? "GJ_button_01.png" : "GJ_button_06.png", -75, -52, menu_selector(BiomePopup::onToggle));
+        addBtn("New Stroke", "GJ_button_05.png", 85, -52, menu_selector(BiomePopup::onReset));
+        return true;
+    }
+    void onBiome(CCObject*) { s_biome = (s_biome + 1) % 3; s_painted.clear(); if (auto* l = static_cast<CCLabelBMFont*>(m_mainLayer->getChildByTag(99))) updateLabel(l); }
+    void onSize(CCObject*) { s_brushRad = (s_brushRad % 4) + 1; if (auto* l = static_cast<CCLabelBMFont*>(m_mainLayer->getChildByTag(99))) updateLabel(l); }
+    void onReset(CCObject*) { s_painted.clear(); Notification::create("Brush stroke cleared!", NotificationIcon::Info)->show(); }
+    void onToggle(CCObject*) { s_brushOn = !s_brushOn; this->onClose(nullptr); Notification::create(s_brushOn ? "Brush ON: Drag finger/mouse on grid!" : "Brush OFF", NotificationIcon::Success)->show(); }
+public:
+    static BiomePopup* create() { auto r = new BiomePopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
+};
 
-static void generateGroqAnim(std::string key, std::string prompt) {
-    key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char c) { return std::isspace(c); }), key.end());
-    if (key.empty() || prompt.empty()) { Notification::create("Enter Groq API key & prompt!", NotificationIcon::Warning)->show(); return; }
-    Mod::get()->setSavedValue("groq_key", key);
-    Notification::create("Groq AI picking best model...", NotificationIcon::Info)->show();
-    std::string mUrl = fmt::format("https://api.{}.com/openai/v1/models", "groq");
-    auto req = web::WebRequest();
-    req.header("Authorization", "Bearer " + key);
-    async::spawn(req.get(mUrl), [key, prompt](web::WebResponse res) {
-        if (!res.ok()) {
-            std::string err = res.string().unwrapOr("No response body");
-            FLAlertLayer::create(fmt::format("Groq Auth Error {}", res.code()).c_str(), err.substr(0, 220), "OK")->show();
-            return;
-        }
-        std::string chosen, fallback;
-        if (auto j = res.json(); j.isOk()) {
-            if (auto arr = j.unwrap()["data"].asArray(); arr.isOk()) {
-                for (auto& item : arr.unwrap()) {
-                    auto idRes = item["id"].asString(); if (!idRes.isOk()) continue;
-                    std::string id = idRes.unwrap();
-                    if (id.find("whisper") != std::string::npos || id.find("guard") != std::string::npos || id.find("tts") != std::string::npos || id.find("safeguard") != std::string::npos) continue;
-                    fallback = id;
-                    if (id.find("qwen") != std::string::npos || id.find("70b") != std::string::npos || id.find("gpt-oss") != std::string::npos || id.find("deepseek") != std::string::npos || id.find("kimi") != std::string::npos) { chosen = id; break; }
-                }
-            }
-        }
-        if (chosen.empty()) chosen = fallback;
-        if (chosen.empty()) { Notification::create("No active text models on key!", NotificationIcon::Error)->show(); return; }
-        sendGroqChat(key, chosen, prompt);
-    });
-}
 class GifPopup : public geode::Popup {
 protected:
-    TextInput *m_w = nullptr, *m_f = nullptr, *m_key = nullptr, *m_prm = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
+    TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
     bool init() {
-        if (!Popup::init(390.0f, 275.0f)) return false;
-        this->setTitle("GIF Importer + Groq AI"); auto sz = m_mainLayer->getContentSize();
-        m_key = TextInput::create(330.0f, "Paste Groq API Key (gsk_...)");
-        m_key->setCommonFilter(CommonFilter::Any); m_key->setMaxCharCount(120);
-        m_key->setString(Mod::get()->getSavedValue<std::string>("groq_key", ""));
-        m_key->setPosition({ sz.width / 2, sz.height - 48 }); m_mainLayer->addChild(m_key);
-        m_prm = TextInput::create(330.0f, "AI Prompt (e.g. laser fight scene, neon vortex)...");
-        m_prm->setCommonFilter(CommonFilter::Any); m_prm->setMaxCharCount(200);
-        m_prm->setPosition({ sz.width / 2, sz.height - 82 }); m_mainLayer->addChild(m_prm);
-        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.28f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 118 }); m_mainLayer->addChild(l); o = TextInput::create(65.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 118 }); m_mainLayer->addChild(o); };
+        if (!Popup::init(370.0f, 225.0f)) return false;
+        this->setTitle("GIF Importer & Biome Brush"); auto sz = m_mainLayer->getContentSize();
+        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
         row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.56f); o->toggle(on); o->setPosition({ x, -16 }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.24f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 - 16 }); m_mainLayer->addChild(l); };
+        auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f); o->toggle(on); o->setPosition({ x, 2 }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + 2 }); m_mainLayer->addChild(l); };
         tog("Auto-Fit", -135, true, m_fit); tog("Unlock Limits", 15, false, m_unl);
-        auto aiBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Groq AI Build", "goldFont.fnt", "GJ_button_02.png", 0.68f), this, menu_selector(GifPopup::onGroq)); aiBtn->setPosition({ -82, -78 }); m->addChild(aiBtn);
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.68f), this, menu_selector(GifPopup::onPick)); btn->setPosition({ 82, -78 }); m->addChild(btn); return true;
+        auto brBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Brush & Biome", "goldFont.fnt", "GJ_button_04.png", 0.68f), this, menu_selector(GifPopup::onBrush)); brBtn->setPosition({ -78, -58 }); m->addChild(brBtn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.68f), this, menu_selector(GifPopup::onPick)); btn->setPosition({ 78, -58 }); m->addChild(btn); return true;
     }
-    void onGroq(CCObject*) { std::string k = m_key->getString(), p = m_prm->getString(); this->onClose(nullptr); generateGroqAnim(k, p); }
+    void onBrush(CCObject*) { this->onClose(nullptr); BiomePopup::create()->show(); }
     void onPick(CCObject*) { GifCfg cfg; cfg.fit = m_fit && m_fit->isToggled(); cfg.unl = m_unl && m_unl->isToggled(); int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()); cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96); cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20); utils::file::FilePickOptions opts; this->onClose(nullptr); async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); }); }
 public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
@@ -171,4 +161,12 @@ public:
 struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
     bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
     void onBtn(CCObject*) { auto p = GifPopup::create(); p->show(); }
+    bool ccTouchBegan(CCTouch* t, CCEvent* e) {
+        if (s_brushOn) { if (auto* ed = LevelEditorLayer::get()) paintBiomeAt(ed, ed->m_objectLayer->convertToNodeSpace(t->getLocation())); return true; }
+        return EditorUI::ccTouchBegan(t, e);
+    }
+    void ccTouchMoved(CCTouch* t, CCEvent* e) {
+        if (s_brushOn) { if (auto* ed = LevelEditorLayer::get()) paintBiomeAt(ed, ed->m_objectLayer->convertToNodeSpace(t->getLocation())); return; }
+        EditorUI::ccTouchMoved(t, e);
+    }
 };
