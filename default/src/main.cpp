@@ -87,7 +87,7 @@ static void generateGroqAnim(std::string key, std::string prompt) {
     async::spawn(req.post(url), [](web::WebResponse res) {
         if (!res.ok()) {
             std::string err = res.string().unwrapOr("No response body");
-            FLAlertLayer::create(fmt::format("Groq Error {}", res.code()), err.substr(0, 220), "OK")->show();
+            FLAlertLayer::create(fmt::format("Groq Error {}", res.code()).c_str(), err.substr(0, 220), "OK")->show();
             return;
         }
         auto j = res.json(); if (!j.isOk()) return;
