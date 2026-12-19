@@ -42,7 +42,7 @@ static unsigned int s_lastTickFrame = 0;
 
 static std::string getCustomServerUrl() {
     std::string url = Mod::get()->getSavedValue<std::string>("gdps_url", "");
-    while (!url.empty() && url.back() == '/') url.pop_back();
+    while (!url.empty() && (url.back() == ' ' || url.back() == '/')) url.pop_back();
     return url;
 }
 
@@ -284,15 +284,29 @@ struct GdpsHttpHook : Modify<GdpsHttpHook, CCHttpClient> {
     void send(CCHttpRequest* req) {
         std::string custom = getCustomServerUrl();
         if (!custom.empty() && req) {
+            if (custom.find("://") == std::string::npos) {
+                custom = "https://" + custom;
+            }
+            const std::string dbSuffix = "/database";
+            if (custom.size() > dbSuffix.size() &&
+                custom.compare(custom.size() - dbSuffix.size(), dbSuffix.size(), dbSuffix) == 0) {
+                custom.erase(custom.size() - dbSuffix.size());
+            }
+
             std::string url = req->getUrl();
-            const std::string orig1 = "https://boomlings.com";
-            const std::string orig2 = "http://boomlings.com";
-            if (url.rfind(orig1, 0) == 0) {
-                url.replace(0, orig1.size(), custom);
-                req->setUrl(url.c_str());
-            } else if (url.rfind(orig2, 0) == 0) {
-                url.replace(0, orig2.size(), custom);
-                req->setUrl(url.c_str());
+            const char* targets[4] = {
+                "https://boomlings.com",
+                "http://boomlings.com",
+                "https://boomlings.com",
+                "http://boomlings.com"
+            };
+            for (const char* t : targets) {
+                std::string prefix(t);
+                if (url.rfind(prefix, 0) == 0) {
+                    url.replace(0, prefix.size(), custom);
+                    req->setUrl(url.c_str());
+                    break;
+                }
             }
         }
         CCHttpClient::send(req);
