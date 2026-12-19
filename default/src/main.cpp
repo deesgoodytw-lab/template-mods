@@ -74,13 +74,10 @@ static void generateGroqAnim(std::string key, std::string prompt) {
     if (key.empty() || prompt.empty()) { Notification::create("Enter Groq API key & prompt!", NotificationIcon::Warning)->show(); return; }
     Mod::get()->setSavedValue("groq_key", key);
     Notification::create("Groq AI generating animation...", NotificationIcon::Info)->show();
-    matjson::Value body = matjson::makeObject({
-        { "model", "llama-3.3-70b-versatile" },
-        { "messages", matjson::Value::array({
-            matjson::makeObject({ { "role", "system" }, { "content", "Output ONLY raw Geometry Dash level string objects separated by semicolons, NO markdown or text. Build complex animated scenes around X=240..600, Y=120..360 using solid blocks (ID 917,21,chan,22,chan,128,sx,129,sy,57,grp), Color triggers at X=0 (ID 899,7,r,8,g,9,b,23,chan), Move triggers (ID 901,51,grp,28,dx,29,dy,10,dur,30,1), Rotate triggers (ID 1346,51,grp,68,deg,10,dur), and Spawn trigger loops (ID 1268)." } }),
-            matjson::makeObject({ { "role", "user" }, { "content", prompt } })
-        }) }
-    });
+    std::vector<matjson::Value> msgs;
+    msgs.push_back(matjson::makeObject({ { "role", "system" }, { "content", "Output ONLY raw Geometry Dash level string objects separated by semicolons, NO markdown or text. Build complex animated scenes around X=240..600, Y=120..360 using solid blocks (ID 917,21,chan,22,chan,128,sx,129,sy,57,grp), Color triggers at X=0 (ID 899,7,r,8,g,9,b,23,chan), Move triggers (ID 901,51,grp,28,dx,29,dy,10,dur,30,1), Rotate triggers (ID 1346,51,grp,68,deg,10,dur), and Spawn trigger loops (ID 1268)." } }));
+    msgs.push_back(matjson::makeObject({ { "role", "user" }, { "content", prompt } }));
+    matjson::Value body = matjson::makeObject({ { "model", "llama-3.3-70b-versatile" }, { "messages", msgs } });
     std::string url = fmt::format("https://api.{}.com/openai/v1/chat/completions", "groq");
     auto req = web::WebRequest();
     req.header("Authorization", "Bearer " + key);
