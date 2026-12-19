@@ -5,6 +5,7 @@
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
 #include <Geode/modify/GameStatsManager.hpp>
+#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/modify/PlayerObject.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
@@ -39,7 +40,8 @@ static float s_skinTimer = 0.0f;
 static unsigned int s_lastTickFrame = 0;
 
 static int getLootMult() {
-    return std::clamp((int)Mod::get()->getSavedValue<int64_t>("loot_mult", 1), 1, 100);
+    int64_t val = Mod::get()->getSavedValue<int64_t>("loot_mult", 1);
+    return (int)std::clamp<int64_t>(val, 1, 1000000);
 }
 
 static bool isUnlockIconsOn() {
@@ -48,6 +50,25 @@ static bool isUnlockIconsOn() {
 
 static float getSkinScale() {
     return std::clamp((float)Mod::get()->getSavedValue<double>("skin_scale", 1.0), 0.2f, 5.0f);
+}
+
+static bool isLeaderboardKey(const std::string& k) {
+    // STRICT LEADERBOARD BLOCKLIST:
+    // "4"=Completed Levels, "5"=Demons, "6"=Stars, "8"=Secret Coins,
+    // "12"=User Coins, "28"=Moons, "29"=Completed Lists, "40"=Gauntlets
+    return (
+        k == "4" || k == "5" || k == "6" || k == "8" ||
+        k == "12" || k == "28" || k == "29" || k == "40"
+    );
+}
+
+static bool isSafeCurrencyKey(const std::string& k) {
+    if (isLeaderboardKey(k)) return false;
+    return (
+        k == "1" || k == "2" || k == "13" || k == "14" || k == "21" ||
+        k == "16" || k == "17" || k == "18" || k == "19" || k == "20" ||
+        k == "23" || k == "24" || k == "25" || k == "26" || k == "27"
+    );
 }
 
 static void tickSkinAnimation(float dt) {
@@ -123,7 +144,6 @@ static void openSkinPicker() {
         }
     });
 }
-
 static int quantKey(unsigned char r, unsigned char g, unsigned char b) {
     int qr = (r / 12) * 12, qg = (g / 12) * 12, qb = (b / 12) * 12;
     return (qr << 16) | (qg << 8) | qb;
@@ -164,6 +184,7 @@ static bool isKeySolid(int k, const GifCfg& cfg) {
     }
     return false;
 }
+
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -261,23 +282,46 @@ struct SafeStatMultiplierHook : Modify<SafeStatMultiplierHook, GameStatsManager>
         int mult = getLootMult();
         if (mult > 1 && amount > 0 && key) {
             std::string k(key);
-            // NEVER touch leaderboard stats:
-            // "4"=Levels, "5"=Demons, "6"=Stars, "8"=SecretCoins, "12"=UserCoins, "28"=Moons, "29"=Lists
-            bool isLeaderboardStat = (
-                k == "4" || k == "5" || k == "6" || k == "8" ||
-                k == "12" || k == "28" || k == "29"
-            );
-            // Only multiply non-leaderboard stats:
-            // "1"=Jumps, "2"=Attempts, "13"=Diamonds, "14"=Orbs, "21"=DemonKeys, "16"-"20" & "23"-"27"=Shards
-            if (!isLeaderboardStat && (
-                k == "1" || k == "2" || k == "13" || k == "14" || k == "21" ||
-                k == "16" || k == "17" || k == "18" || k == "19" || k == "20" ||
-                k == "23" || k == "24" || k == "25" || k == "26" || k == "27"
-            )) {
-                amount *= mult;
+            if (isSafeCurrencyKey(k)) {
+                long long scaled = (long long)amount * (long long)mult;
+                amount = (int)std::min<long long>(scaled, 1000000000LL);
             }
         }
         GameStatsManager::incrementStat(key, amount);
+    }
+
+    bool isItemUnlocked(UnlockType type, int id) {
+        if (isUnlockIconsOn()) return true;
+        return GameStatsManager::isItemUnlocked(type, id);
+    }
+};
+
+struct AllCurrencyLevelHook : Modify<AllCurrencyLevelHook, PlayLayer> {
+    struct Fields {
+        bool rewarded = false;
+    };
+
+    void resetLevel() {
+        m_fields->rewarded = false;
+        PlayLayer::resetLevel();
+    }
+
+    void levelComplete() {
+        PlayLayer::levelComplete();
+        int mult = getLootMult();
+        if (mult > 1 && !m_isPracticeMode && !m_fields->rewarded) {
+            m_fields->rewarded = true;
+            auto* gsm = GameStatsManager::sharedState();
+            if (gsm) {
+                gsm->incrementStat("14", 25);
+                gsm->incrementStat("13", 5);
+                gsm->incrementStat("21", 1);
+                const char* shards[10] = { "16", "17", "18", "19", "20", "23", "24", "25", "26", "27" };
+                for (const char* s : shards) {
+                    gsm->incrementStat(s, 1);
+                }
+            }
+        }
     }
 };
 
@@ -291,7 +335,6 @@ struct OptionalIconUnlockHook : Modify<OptionalIconUnlockHook, GameManager> {
         return GameManager::isColorUnlocked(id, type);
     }
 };
-
 struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
     struct Fields {
         CCSprite* skinSprite = nullptr;
@@ -317,7 +360,7 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
             }
             return;
         }
-        auto* pl = GameManager::get()->m_playLayer;
+        auto* pl = PlayLayer::get();
         if (!pl || this == pl->m_player1) {
             tickSkinAnimation(dt);
         }
@@ -345,28 +388,30 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
         setDefaultPartsVisible(false);
     }
 };
+
 class LootMultPopup : public geode::Popup {
 protected:
     TextInput* m_mult = nullptr;
 
     bool init() {
-        if (!Popup::init(345.0f, 195.0f)) return false;
+        if (!Popup::init(360.0f, 200.0f)) return false;
         this->setTitle("Safe Multiplier (No Leaderboard Stats)");
         auto sz = m_mainLayer->getContentSize();
 
-        auto l = CCLabelBMFont::create("Multiplier (1x - 100x):", "bigFont.fnt");
+        auto l = CCLabelBMFont::create("Any Multiplier (1x+):", "bigFont.fnt");
         l->setScale(0.24f);
-        l->setPosition({ sz.width / 2 - 42, sz.height - 58 });
+        l->setPosition({ sz.width / 2 - 52, sz.height - 58 });
         m_mainLayer->addChild(l);
 
-        m_mult = TextInput::create(65.0f, "1");
+        m_mult = TextInput::create(85.0f, "1");
         m_mult->setString(std::to_string(getLootMult()));
         m_mult->setCommonFilter(CommonFilter::Uint);
+        m_mult->setMaxCharCount(7);
         m_mult->setPosition({ sz.width / 2 + 88, sz.height - 58 });
         m_mainLayer->addChild(m_mult);
 
-        auto note = CCLabelBMFont::create("Applies to Orbs, Keys, Diamonds, Shards, Jumps & Attempts only.", "chatFont.fnt");
-        note->setScale(0.55f);
+        auto note = CCLabelBMFont::create("Gives & multiplies Orbs, Keys, Diamonds, Shards, Jumps & Attempts on any level.", "chatFont.fnt");
+        note->setScale(0.50f);
         note->setColor({ 180, 255, 180 });
         note->setPosition({ sz.width / 2, sz.height - 92 });
         m_mainLayer->addChild(note);
@@ -385,8 +430,8 @@ protected:
     }
 
     void onSave(CCObject*) {
-        int val = std::atoi(m_mult->getString().c_str());
-        int clamped = std::clamp(val, 1, 100);
+        long long val = std::atoll(m_mult->getString().c_str());
+        int clamped = (int)std::clamp<long long>(val, 1, 1000000);
         Mod::get()->setSavedValue<int64_t>("loot_mult", clamped);
         this->onClose(nullptr);
         Notification::create(fmt::format("Safe Multiplier set to {}x!", clamped), NotificationIcon::Success)->show();
@@ -425,9 +470,22 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
         m_fields->sizeInput->setPosition({ win.width - 52.0f, 82.0f });
         this->addChild(m_fields->sizeInput, 20);
 
+        auto unlockLbl = CCLabelBMFont::create("Unlock All", "bigFont.fnt");
+        unlockLbl->setScale(0.20f);
+        unlockLbl->setAnchorPoint({ 0.0f, 0.5f });
+        unlockLbl->setPosition({ 56.0f, win.height - 26.0f });
+        this->addChild(unlockLbl, 20);
+
         auto m = CCMenu::create();
         m->setPosition({ 0, 0 });
         this->addChild(m, 20);
+
+        auto unlockTog = CCMenuItemToggler::createWithStandardSprites(
+            this, menu_selector(GarageSkinHook::onToggleUnlockAll), 0.55f
+        );
+        unlockTog->toggle(isUnlockIconsOn());
+        unlockTog->setPosition({ 42.0f, win.height - 26.0f });
+        m->addChild(unlockTog);
 
         auto pickBtn = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("Custom Skin", "goldFont.fnt", "GJ_button_01.png", 0.50f),
@@ -447,6 +505,24 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
         return true;
     }
 
+    void onToggleUnlockAll(CCObject*) {
+        bool nextState = !isUnlockIconsOn();
+        Mod::get()->setSavedValue<bool>("unlock_icons", nextState);
+        this->selectTab(m_iconType);
+        Notification::create(nextState ? "Unlock All Icons: ON" : "Unlock All Icons: OFF", NotificationIcon::Info)->show();
+    }
+
+    void setPreviewPartsVisible(bool vis) {
+        if (!m_playerObject) return;
+        if (auto* children = m_playerObject->getChildren()) {
+            for (auto* child : CCArrayExt<CCNode*>(children)) {
+                if (child && child != m_fields->previewSprite) {
+                    child->setVisible(vis);
+                }
+            }
+        }
+    }
+
     void update(float dt) {
         GJGarageLayer::update(dt);
         if (!m_playerObject) return;
@@ -455,6 +531,7 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
                 m_fields->previewSprite->removeFromParent();
                 m_fields->previewSprite = nullptr;
                 m_fields->lastPreviewFrame = -1;
+                setPreviewPartsVisible(true);
             }
             return;
         }
@@ -477,6 +554,7 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
         float blockSide = 30.0f * getSkinScale();
         m_fields->previewSprite->setScaleX(blockSide / std::max(1.0f, sz.width));
         m_fields->previewSprite->setScaleY(blockSide / std::max(1.0f, sz.height));
+        setPreviewPartsVisible(false);
     }
 
     void saveSizeInput() {
@@ -496,7 +574,6 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
         Notification::create("Restored Default Icon!", NotificationIcon::Info)->show();
     }
 };
-
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -598,6 +675,7 @@ public:
         return nullptr;
     }
 };
+
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr, *m_skinSz = nullptr;
@@ -716,18 +794,6 @@ protected:
     }
 
 public:
-    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
-};
-
-struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
-    bool init(LevelEditorLayer* ed) {
-        if (!EditorUI::init(ed)) return false;
-        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
-        auto m = CCMenu::create();
-        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
-        m->addChild(btn);
-        this->addChild(m, 10);
-        return true;
-    }
-    void onBtn(CCObject*) { GifPopup::create()->show(); }
-};
+    static GifPopup* create() {
+        auto r = new GifPopup();
+        if (r && r->init()) { r->autorelease(); return r; }
