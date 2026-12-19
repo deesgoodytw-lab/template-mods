@@ -115,4 +115,4 @@ protected:
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.72f), this, menu_selector(GifPopup::onPick)); btn->setPosition({ -55, -58 }); m->addChild(btn);
         auto ext = CCMenuItemSpriteExtra::create(ButtonSprite::create("Extras", "goldFont.fnt", "GJ_button_04.png", 0.72f), this, menu_selector(GifPopup::onExt)); ext->setPosition({ 95, -58 }); m->addChild(ext); return true;
     }
-    void onExt(CCObject*) { this->onClose(nullptr); ExtrasPopup::create()->show(); }
+    void onExt(CCObject*) { auto p = ExtrasPopup::create(); this->onClose(nullptr); p->show(); }
