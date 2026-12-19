@@ -37,20 +37,16 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &dly, &w, &h, &n, &c, 4);
     if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) return;
-
-    int outW = cfg.fit ? (cfg.unl ? 150 : 96) : std::clamp(cfg.w, 8, cfg.unl ? 400 : 140);
-    int outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
+    int outW = cfg.fit ? (cfg.unl ? 150 : 96) : std::clamp(cfg.w, 8, cfg.unl ? 400 : 140), outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
     int totF = cfg.unl ? n : std::min(n, std::clamp(cfg.f, 1, 30));
     float bs = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), st = 29.5f * bs, s9 = bs * 4.0f;
     size_t stride = (size_t)w * h * 4; int nc = 10; std::map<int, int> pal; std::string lvl; std::vector<unsigned char> row(outW * 4);
-
     for (int i = 0; i < totF; ++i) {
         int fg = 100 + i; const unsigned char* ptr = data + (i * stride);
         for (int y = 0; y < outH; ++y) {
             int y0 = (y * h) / outH, y1 = std::max(y0 + 1, ((y + 1) * h) / outH);
             for (int x = 0; x < outW; ++x) {
-                int x0 = (x * w) / outW, x1 = std::max(x0 + 1, ((x + 1) * w) / outW);
-                int sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
+                int x0 = (x * w) / outW, x1 = std::max(x0 + 1, ((x + 1) * w) / outW), sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
                 for (int py = y0; py < y1; ++py) for (int px = x0; px < x1; ++px) { size_t idx = ((size_t)py * w + px) * 4; sr += ptr[idx]; sg += ptr[idx + 1]; sb += ptr[idx + 2]; sa += ptr[idx + 3]; ++cnt; }
                 row[x * 4] = cnt ? sr / cnt : 0; row[x * 4 + 1] = cnt ? sg / cnt : 0; row[x * 4 + 2] = cnt ? sb / cnt : 0; row[x * 4 + 3] = cnt ? sa / cnt : 0;
             }
