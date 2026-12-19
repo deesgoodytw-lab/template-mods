@@ -131,7 +131,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-
 static void placeModePortal(LevelEditorLayer* ed) {
     if (!ed) return;
     float px = 300.0f, py = 165.0f;
@@ -152,6 +151,7 @@ static void placeModePortal(LevelEditorLayer* ed) {
     ed->updateOptions();
     Notification::create("Placed Platformer <-> Classic Portal!", NotificationIcon::Success)->show();
 }
+
 struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
     struct Fields {
         std::vector<CCPoint> portals;
@@ -266,7 +266,6 @@ protected:
 public:
     static ToolsPopup* create() { auto r = new ToolsPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
@@ -362,3 +361,12 @@ struct ServerHook : Modify<ServerHook, CCHttpClient> {
 struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
     bool init(LevelEditorLayer* ed) {
         if (!EditorUI::init(ed)) return false;
+        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
+        auto m = CCMenu::create();
+        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
+        m->addChild(btn);
+        this->addChild(m, 10);
+        return true;
+    }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
