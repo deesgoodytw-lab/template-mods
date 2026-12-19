@@ -2,7 +2,9 @@
 #include "stb_image.h"
 #include <Geode/Geode.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/GJGarageLayer.hpp>
+#include <Geode/modify/GameManager.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/async.hpp>
@@ -20,19 +22,74 @@ using namespace geode::prelude;
 struct GifCfg {
     int w = 96, f = 20;
     float spd = 1.0f;
-    bool unl = false, fit = true, softAll = false;
-    std::set<int> softKeys;
+    bool unl = false, fit = true, solidAll = false;
+    std::set<int> solidKeys;
 };
 
-struct SoftNode {
-    GameObject* obj = nullptr;
-    CCPoint home = CCPoint{ 0.0f, 0.0f };
-    CCPoint off = CCPoint{ 0.0f, 0.0f };
-    CCPoint vel = CCPoint{ 0.0f, 0.0f };
-    float baseScaleX = 1.0f;
-    float baseScaleY = 1.0f;
-    bool active = false;
+struct SkinFrame {
+    CCTexture2D* tex = nullptr;
+    float delay = 0.06f;
 };
+
+static std::vector<SkinFrame> s_skinFrames;
+static int s_skinIdx = 0;
+static float s_skinTimer = 0.0f;
+
+static void clearCustomSkin() {
+    for (auto& sf : s_skinFrames) {
+        if (sf.tex) sf.tex->release();
+    }
+    s_skinFrames.clear();
+    s_skinIdx = 0;
+    s_skinTimer = 0.0f;
+}
+
+static bool loadCustomSkin(const asp::fs::Path& path) {
+    std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
+    if (!f.is_open()) return false;
+    std::vector<unsigned char> buf(f.tellg());
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return false;
+
+    int* dly = nullptr;
+    int w = 0, h = 0, n = 0, c = 0;
+    unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &dly, &w, &h, &n, &c, 4);
+    if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
+    if (!data || w <= 0 || h <= 0) return false;
+
+    clearCustomSkin();
+    int maxF = std::min(n, 80);
+    size_t stride = (size_t)w * h * 4;
+    for (int i = 0; i < maxF; ++i) {
+        auto* tex = new CCTexture2D();
+        if (tex->initWithData(data + (i * stride), kCCTexture2DPixelFormat_RGBA8888, w, h, CCSize{ (float)w, (float)h })) {
+            tex->setAntiAliasTexParameters();
+            SkinFrame sf;
+            sf.tex = tex;
+            float rawSec = (dly && dly[i] > 0) ? (dly[i] / 1000.0f) : 0.06f;
+            sf.delay = std::clamp(rawSec, 0.015f, 1.5f);
+            s_skinFrames.push_back(sf);
+        } else {
+            delete tex;
+        }
+    }
+    if (dly) stbi_image_free(dly);
+    stbi_image_free(data);
+    return !s_skinFrames.empty();
+}
+
+static void openSkinPicker() {
+    utils::file::FilePickOptions opts;
+    async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [](auto res) {
+        if (res.isOk()) if (auto opt = res.unwrap()) {
+            if (loadCustomSkin(opt.value())) {
+                Notification::create("Custom Skin Applied to All Modes!", NotificationIcon::Success)->show();
+            } else {
+                Notification::create("Could not load image or GIF.", NotificationIcon::Error)->show();
+            }
+        }
+    });
+}
 
 static int quantKey(unsigned char r, unsigned char g, unsigned char b) {
     int qr = (r / 12) * 12, qg = (g / 12) * 12, qb = (b / 12) * 12;
@@ -64,11 +121,11 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     return bestCh;
 }
 
-static bool isKeySoft(int k, const GifCfg& cfg) {
-    if (cfg.softAll) return true;
-    if (cfg.softKeys.empty()) return false;
+static bool isKeySolid(int k, const GifCfg& cfg) {
+    if (cfg.solidAll) return true;
+    if (cfg.solidKeys.empty()) return false;
     int r = (k >> 16) & 255, g = (k >> 8) & 255, b = k & 255;
-    for (int sk : cfg.softKeys) {
+    for (int sk : cfg.solidKeys) {
         int sr = (sk >> 16) & 255, sg = (sk >> 8) & 255, sb = sk & 255;
         if (std::abs(r - sr) + std::abs(g - sg) + std::abs(b - sb) <= 72) return true;
     }
@@ -132,17 +189,11 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 int ch = getChan(r, g, b, pal, nc, lvl);
                 float bx = 210.0f + (x + (run - 1) * 0.5f) * st;
                 float by = 135.0f + (outH - 1 - y) * st;
-
-                bool soft = isKeySoft(quantKey(r, g, b), cfg);
-                std::string grpStr;
-                if (totF > 1 && soft) grpStr = fmt::format(",57,{}.951", fg);
-                else if (totF > 1) grpStr = fmt::format(",57,{}", fg);
-                else if (soft) grpStr = ",57,951";
-
+                std::string grpStr = (totF > 1) ? fmt::format(",57,{}", fg) : "";
                 lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", bx, by, ch, ch, s9 * run * 1.03f, s9 * 1.04f, grpStr);
 
-                if (soft) {
-                    std::string hitGrp = (totF > 1) ? fmt::format(",57,{}.951.996", fg) : ",57,951.996";
+                if (isKeySolid(quantKey(r, g, b), cfg)) {
+                    std::string hitGrp = (totF > 1) ? fmt::format(",57,{}.996", fg) : ",57,996";
                     lvl += fmt::format("1,1,2,{:.2f},3,{:.2f},128,{:.3f},129,{:.3f}{};", bx, by, bs * run, bs, hitGrp);
                 }
                 x += run;
@@ -169,80 +220,100 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
 
-struct SoftBodyPlayHook : Modify<SoftBodyPlayHook, PlayLayer> {
+struct ForcedIconUnlockHook : Modify<ForcedIconUnlockHook, GameManager> {
+    bool isIconUnlocked(int id, IconType type) { return true; }
+    bool isColorUnlocked(int id, UnlockType type) { return true; }
+};
+
+struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
     struct Fields {
-        std::vector<SoftNode> nodes;
+        CCSprite* skinSprite = nullptr;
+        int lastFrame = -1;
     };
 
-    bool init(GJGameLevel* lvl, bool dontCreateObjects) {
-        if (!PlayLayer::init(lvl, dontCreateObjects)) return false;
-        m_fields->nodes.clear();
-        if (m_objects) {
-            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
-                if (!obj || !obj->m_groups) continue;
-                bool hasSoft = false;
-                for (int i = 0; i < obj->m_groupCount; ++i) {
-                    if ((*obj->m_groups)[i] == 951) { hasSoft = true; break; }
-                }
-                if (hasSoft) {
-                    SoftNode sn;
-                    sn.obj = obj;
-                    sn.home = obj->getPosition();
-                    sn.baseScaleX = obj->getScaleX();
-                    sn.baseScaleY = obj->getScaleY();
-                    m_fields->nodes.push_back(sn);
-                }
+    void setDefaultPartsVisible(bool vis) {
+        if (m_iconSprite) m_iconSprite->setVisible(vis);
+        if (m_iconSpriteSecondary) m_iconSpriteSecondary->setVisible(vis);
+        if (m_iconGlow) m_iconGlow->setVisible(vis);
+        if (m_vehicleSprite) m_vehicleSprite->setVisible(vis);
+        if (m_vehicleSpriteSecondary) m_vehicleSpriteSecondary->setVisible(vis);
+        if (m_birdDome) m_birdDome->setVisible(vis);
+    }
+
+    void update(float dt) {
+        PlayerObject::update(dt);
+        if (s_skinFrames.empty()) {
+            if (m_fields->skinSprite) {
+                m_fields->skinSprite->removeFromParent();
+                m_fields->skinSprite = nullptr;
+                m_fields->lastFrame = -1;
+                setDefaultPartsVisible(true);
+            }
+            return;
+        }
+        if (s_skinFrames.size() > 1) {
+            s_skinTimer += dt;
+            float curDelay = s_skinFrames[s_skinIdx % s_skinFrames.size()].delay;
+            if (s_skinTimer >= curDelay) {
+                s_skinTimer = 0.0f;
+                s_skinIdx = (s_skinIdx + 1) % (int)s_skinFrames.size();
             }
         }
+        int idx = s_skinIdx % (int)s_skinFrames.size();
+        auto* tex = s_skinFrames[idx].tex;
+        if (!tex) return;
+
+        if (!m_fields->skinSprite) {
+            m_fields->skinSprite = CCSprite::createWithTexture(tex);
+            m_fields->skinSprite->setZOrder(50);
+            this->addChild(m_fields->skinSprite);
+        } else if (m_fields->lastFrame != idx) {
+            m_fields->skinSprite->setTexture(tex);
+            auto sz = tex->getContentSize();
+            m_fields->skinSprite->setTextureRect({ 0, 0, sz.width, sz.height });
+        }
+        m_fields->lastFrame = idx;
+        auto sz = tex->getContentSize();
+        float maxSide = std::max(1.0f, std::max(sz.width, sz.height));
+        m_fields->skinSprite->setScale(30.0f / maxSide);
+        m_fields->skinSprite->setFlipX(this->isFlipX());
+        setDefaultPartsVisible(false);
+    }
+};
+struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
+    bool init() {
+        if (!GJGarageLayer::init()) return false;
+        auto win = CCDirector::sharedDirector()->getWinSize();
+        auto m = CCMenu::create();
+        m->setPosition({ 0, 0 });
+        this->addChild(m, 20);
+
+        auto pickBtn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Custom Skin", "goldFont.fnt", "GJ_button_01.png", 0.52f),
+            this, menu_selector(GarageSkinHook::onPickGarageSkin)
+        );
+        pickBtn->setPosition({ win.width - 68.0f, 52.0f });
+        m->addChild(pickBtn);
+
+        auto clrBtn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Clear Skin", "goldFont.fnt", "GJ_button_06.png", 0.52f),
+            this, menu_selector(GarageSkinHook::onClearGarageSkin)
+        );
+        clrBtn->setPosition({ win.width - 68.0f, 22.0f });
+        m->addChild(clrBtn);
         return true;
     }
 
-    void postUpdate(float dt) {
-        PlayLayer::postUpdate(dt);
-        if (m_fields->nodes.empty() || !m_player1) return;
-        float step = std::min(dt, 0.033f);
-        auto pPos = m_player1->getPosition();
-        float pVy = (float)m_player1->m_yVelocity;
-        const float radius = 64.0f;
-        const float stiffness = 135.0f;
-        const float damping = 0.84f;
+    void onPickGarageSkin(CCObject*) {
+        openSkinPicker();
+    }
 
-        for (auto& n : m_fields->nodes) {
-            if (!n.obj) continue;
-            float dx = n.home.x - pPos.x;
-            float dy = n.home.y - pPos.y;
-            float distSq = dx * dx + dy * dy;
-            if (distSq < radius * radius && distSq > 0.01f) {
-                float dist = std::sqrt(distSq);
-                float falloff = 1.0f - (dist / radius);
-                float push = falloff * falloff * 520.0f;
-                n.vel.x += (dx / dist) * push * step;
-                n.vel.y += ((dy / dist) * push + pVy * 14.0f * falloff) * step;
-            }
-            n.vel.x += (-stiffness * n.off.x) * step;
-            n.vel.y += (-stiffness * n.off.y) * step;
-            n.vel.x *= damping;
-            n.vel.y *= damping;
-            n.off.x = std::clamp(n.off.x + n.vel.x * step, -18.0f, 18.0f);
-            n.off.y = std::clamp(n.off.y + n.vel.y * step, -18.0f, 18.0f);
-
-            if (std::abs(n.off.x) > 0.02f || std::abs(n.off.y) > 0.02f) {
-                n.active = true;
-                n.obj->setPosition({ n.home.x + n.off.x, n.home.y + n.off.y });
-                float squish = std::clamp(std::abs(n.off.y) * 0.016f, 0.0f, 0.25f);
-                n.obj->setScaleX(n.baseScaleX * (1.0f + squish));
-                n.obj->setScaleY(n.baseScaleY * (1.0f - squish));
-            } else if (n.active) {
-                n.active = false;
-                n.off = CCPoint{ 0.0f, 0.0f };
-                n.vel = CCPoint{ 0.0f, 0.0f };
-                n.obj->setPosition(n.home);
-                n.obj->setScaleX(n.baseScaleX);
-                n.obj->setScaleY(n.baseScaleY);
-            }
-        }
+    void onClearGarageSkin(CCObject*) {
+        clearCustomSkin();
+        Notification::create("Restored Default Icon!", NotificationIcon::Info)->show();
     }
 };
+
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -269,17 +340,17 @@ static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     return res;
 }
 
-class GifSoftColorPopup : public geode::Popup {
+class GifColorSelectPopup : public geode::Popup {
 protected:
     asp::fs::Path m_path;
     GifCfg m_cfg;
     std::vector<int> m_colors;
-    std::set<int> m_softSelected;
+    std::set<int> m_solidSelected;
 
     bool init(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
         if (!Popup::init(400.0f, 245.0f)) return false;
         m_path = path; m_cfg = cfg; m_colors = colors;
-        this->setTitle("Tap Colors to Make Soft-Body Jelly");
+        this->setTitle("Tap Colors to Make Solid");
         auto sz = m_mainLayer->getContentSize();
 
         auto m = CCMenu::create();
@@ -292,7 +363,7 @@ protected:
             auto sq = CCLayerColor::create({ col.r, col.g, col.b, 255 }, 42.0f, 42.0f);
             sq->ignoreAnchorPointForPosition(false);
             sq->setAnchorPoint({ 0.5f, 0.5f });
-            auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(GifSoftColorPopup::onToggleColor));
+            auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(GifColorSelectPopup::onToggleColor));
             btn->setTag((int)i);
             float gx = -132.0f + (i % 6) * 53.0f;
             float gy = 40.0f - (i / 6) * 56.0f;
@@ -307,8 +378,8 @@ protected:
         }
 
         auto buildBtn = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Build Soft-Body GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f),
-            this, menu_selector(GifSoftColorPopup::onBuild)
+            ButtonSprite::create("Build Color-Solid GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f),
+            this, menu_selector(GifColorSelectPopup::onBuild)
         );
         buildBtn->setPosition({ 0, -84 });
         m->addChild(buildBtn);
@@ -320,25 +391,25 @@ protected:
         int idx = btn->getTag();
         if (idx < 0 || idx >= (int)m_colors.size()) return;
         int k = m_colors[idx];
-        bool isSoft = !m_softSelected.count(k);
-        if (isSoft) m_softSelected.insert(k); else m_softSelected.erase(k);
+        bool isSolid = !m_solidSelected.count(k);
+        if (isSolid) m_solidSelected.insert(k); else m_solidSelected.erase(k);
         if (auto* lbl = static_cast<CCLabelBMFont*>(btn->getNormalImage()->getChildByTag(500))) {
-            lbl->setString(isSoft ? "SOFT" : "PASS");
-            lbl->setColor(isSoft ? ccColor3B{ 80, 240, 255 } : ccColor3B{ 255, 255, 255 });
+            lbl->setString(isSolid ? "SOLID" : "PASS");
+            lbl->setColor(isSolid ? ccColor3B{ 120, 255, 120 } : ccColor3B{ 255, 255, 255 });
         }
     }
 
     void onBuild(CCObject*) {
-        m_cfg.softAll = false;
-        m_cfg.softKeys = m_softSelected;
+        m_cfg.solidAll = false;
+        m_cfg.solidKeys = m_solidSelected;
         auto p = m_path; auto c = m_cfg;
         this->onClose(nullptr);
         if (auto* ed = LevelEditorLayer::get()) importGif(ed, p, c);
     }
 
 public:
-    static GifSoftColorPopup* create(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
-        auto r = new GifSoftColorPopup();
+    static GifColorSelectPopup* create(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
+        auto r = new GifColorSelectPopup();
         if (r && r->init(path, cfg, std::move(colors))) { r->autorelease(); return r; }
         CC_SAFE_DELETE(r);
         return nullptr;
@@ -347,22 +418,22 @@ public:
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
-    CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_soft = nullptr;
+    CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_sol = nullptr;
 
     bool init() {
-        if (!Popup::init(420.0f, 235.0f)) return false;
-        this->setTitle("GIF & Soft-Body Importer");
+        if (!Popup::init(420.0f, 250.0f)) return false;
+        this->setTitle("GIF Importer & Custom Player Skin");
         auto sz = m_mainLayer->getContentSize();
 
         auto row = [&](const char* t, const char* d, float x, CommonFilter flt, TextInput*& o) {
             auto l = CCLabelBMFont::create(t, "bigFont.fnt");
-            l->setScale(0.26f);
-            l->setPosition({ sz.width / 2 + x - 32, sz.height - 58 });
+            l->setScale(0.25f);
+            l->setPosition({ sz.width / 2 + x - 32, sz.height - 56 });
             m_mainLayer->addChild(l);
-            o = TextInput::create(54.0f, d);
+            o = TextInput::create(52.0f, d);
             o->setString(d);
             o->setCommonFilter(flt);
-            o->setPosition({ sz.width / 2 + x + 28, sz.height - 58 });
+            o->setPosition({ sz.width / 2 + x + 26, sz.height - 56 });
             m_mainLayer->addChild(o);
         };
         row("Width:", "96", -130, CommonFilter::Uint, m_w);
@@ -373,26 +444,32 @@ protected:
         m->setPosition({ sz.width / 2, sz.height / 2 });
         m_mainLayer->addChild(m);
 
-        auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) {
-            o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.52f);
+        auto tog = [&](const char* t, float x, float y, bool on, CCMenuItemToggler*& o) {
+            o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.50f);
             o->toggle(on);
-            o->setPosition({ x, 6 });
+            o->setPosition({ x, y });
             m->addChild(o);
             auto l = CCLabelBMFont::create(t, "bigFont.fnt");
-            l->setScale(0.22f);
+            l->setScale(0.21f);
             l->setAnchorPoint({ 0, 0.5f });
-            l->setPosition({ sz.width / 2 + x + 14, sz.height / 2 + 6 });
+            l->setPosition({ sz.width / 2 + x + 13, sz.height / 2 + y });
             m_mainLayer->addChild(l);
         };
-        tog("Auto-Fit", -180, true, m_fit);
-        tog("Unlock", -55, false, m_unl);
-        tog("All Soft", 65, false, m_soft);
+        tog("Auto-Fit", -180, 20, true, m_fit);
+        tog("Unlock", -55, 20, false, m_unl);
+        tog("All Solid", 65, 20, false, m_sol);
 
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.58f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ -92, -55 }); m->addChild(btn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.56f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ -92, -32 }); m->addChild(btn);
 
-        auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Soft by Color", "goldFont.fnt", "GJ_button_02.png", 0.58f), this, menu_selector(GifPopup::onPickColor));
-        colBtn->setPosition({ 94, -55 }); m->addChild(colBtn);
+        auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Solid by Color", "goldFont.fnt", "GJ_button_02.png", 0.56f), this, menu_selector(GifPopup::onPickColor));
+        colBtn->setPosition({ 94, -32 }); m->addChild(colBtn);
+
+        auto skinBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Custom Skin", "goldFont.fnt", "GJ_button_04.png", 0.54f), this, menu_selector(GifPopup::onPickSkin));
+        skinBtn->setPosition({ -85, -84 }); m->addChild(skinBtn);
+
+        auto clearBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Skin", "goldFont.fnt", "GJ_button_06.png", 0.54f), this, menu_selector(GifPopup::onClearSkin));
+        clearBtn->setPosition({ 88, -84 }); m->addChild(clearBtn);
         return true;
     }
 
@@ -400,7 +477,7 @@ protected:
         GifCfg cfg;
         cfg.fit = m_fit && m_fit->isToggled();
         cfg.unl = m_unl && m_unl->isToggled();
-        cfg.softAll = m_soft && m_soft->isToggled();
+        cfg.solidAll = m_sol && m_sol->isToggled();
         int w = std::atoi(m_w->getString().c_str());
         int f = std::atoi(m_f->getString().c_str());
         float s = std::atof(m_s->getString().c_str());
@@ -408,6 +485,16 @@ protected:
         cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
         cfg.spd = (s > 0.05f) ? s : 1.0f;
         return cfg;
+    }
+
+    void onPickSkin(CCObject*) {
+        this->onClose(nullptr);
+        openSkinPicker();
+    }
+
+    void onClearSkin(CCObject*) {
+        clearCustomSkin();
+        Notification::create("Restored Normal Icon!", NotificationIcon::Info)->show();
     }
 
     void onPick(CCObject*) {
