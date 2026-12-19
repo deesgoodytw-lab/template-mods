@@ -16,39 +16,21 @@
 
 using namespace geode::prelude;
 
-struct GifCfg { int w = 180, f = 30; };
+struct GifCfg { int w = 110, f = 24; };
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
-    return std::abs((int)a[0] - b[0]) <= 4 && std::abs((int)a[1] - b[1]) <= 4 && std::abs((int)a[2] - b[2]) <= 4;
+    return std::abs((int)a[0] - b[0]) <= 14 && std::abs((int)a[1] - b[1]) <= 14 && std::abs((int)a[2] - b[2]) <= 14;
 }
 
 static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nc, std::string& ts) {
-    int qr = (r / 2) * 2, qg = (g / 2) * 2, qb = (b / 2) * 2;
+    int qr = (r / 6) * 6, qg = (g / 6) * 6, qb = (b / 6) * 6;
     int k = (qr << 16) | (qg << 8) | qb;
     auto it = pal.find(k);
     if (it != pal.end()) return it->second;
-    int ch = (nc <= 985) ? nc++ : 10;
+    int ch = (nc <= 975) ? nc++ : 10;
     pal[k] = ch;
     ts += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (ch % 300), qr, qg, qb, ch);
     return ch;
-}
-
-static void sampleBilinear(const unsigned char* img, int w, int h, float u, float v, unsigned char* out) {
-    float fx = std::clamp(u * (w - 1), 0.0f, (float)(w - 1));
-    float fy = std::clamp(v * (h - 1), 0.0f, (float)(h - 1));
-    int x0 = (int)fx, y0 = (int)fy;
-    int x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
-    float wx = fx - x0, wy = fy - y0;
-    float w00 = (1.0f - wx) * (1.0f - wy), w10 = wx * (1.0f - wy);
-    float w01 = (1.0f - wx) * wy, w11 = wx * wy;
-    const unsigned char* p00 = img + ((size_t)y0 * w + x0) * 4;
-    const unsigned char* p10 = img + ((size_t)y0 * w + x1) * 4;
-    const unsigned char* p01 = img + ((size_t)y1 * w + x0) * 4;
-    const unsigned char* p11 = img + ((size_t)y1 * w + x1) * 4;
-    for (int c = 0; c < 4; ++c) {
-        float val = p00[c] * w00 + p10[c] * w10 + p01[c] * w01 + p11[c] * w11;
-        out[c] = (unsigned char)std::clamp((int)std::round(val), 0, 255);
-    }
 }
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
@@ -69,44 +51,82 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     int totF = std::min(n, std::max(1, cfg.f));
 
     float bs = std::min(0.45f, 22.0f / (float)outW);
-    float st = 29.85f * bs;
+    float st = 29.8f * bs;
     float s9 = bs * 4.0f;
     size_t stride = (size_t)w * h * 4;
     int nc = 10;
     std::map<int, int> pal;
     std::string lvl;
-    std::vector<unsigned char> row(outW * 4);
+    std::vector<unsigned char> grid((size_t)outW * outH * 4);
+    std::vector<unsigned char> vis((size_t)outW * outH);
 
     for (int i = 0; i < totF; ++i) {
         int fg = 100 + i;
         const unsigned char* ptr = data + (i * stride);
-        float frameDelay = (dly && dly[i] > 0) ? std::clamp(dly[i] / 100.0f, 0.02f, 2.0f) : 0.06f;
+        float frameDelay = (dly && dly[i] > 0) ? std::clamp(dly[i] / 100.0f, 0.02f, 2.0f) : 0.07f;
 
         for (int y = 0; y < outH; ++y) {
-            float v = (outH > 1) ? ((float)y / (outH - 1)) : 0.5f;
+            int y0 = (y * h) / outH, y1 = std::max(y0 + 1, ((y + 1) * h) / outH);
             for (int x = 0; x < outW; ++x) {
-                float u = (outW > 1) ? ((float)x / (outW - 1)) : 0.5f;
-                sampleBilinear(ptr, w, h, u, v, &row[x * 4]);
-            }
-            for (int x = 0; x < outW; ) {
-                if (row[x * 4 + 3] < 90) { ++x; continue; }
-                int run = 1;
-                while (x + run < outW && row[(x + run) * 4 + 3] >= 90 && sameCol(&row[x * 4], &row[(x + run) * 4])) {
-                    ++run;
+                int x0 = (x * w) / outW, x1 = std::max(x0 + 1, ((x + 1) * w) / outW);
+                int sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
+                for (int py = y0; py < y1; ++py) {
+                    for (int px = x0; px < x1; ++px) {
+                        size_t idx = ((size_t)py * w + px) * 4;
+                        sr += ptr[idx]; sg += ptr[idx + 1]; sb += ptr[idx + 2]; sa += ptr[idx + 3];
+                        ++cnt;
+                    }
                 }
-                int ch = getChan(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nc, lvl);
-                lvl += fmt::format(
-                    "1,917,2,{:.3f},3,{:.3f},21,{},22,{},128,{:.4f},129,{:.4f}{};",
-                    210.0f + (x + (run - 1) * 0.5f) * st,
-                    135.0f + (outH - 1 - y) * st,
-                    ch, ch,
-                    s9 * run * 1.015f,
-                    s9 * 1.025f,
-                    (totF > 1) ? fmt::format(",57,{}", fg) : ""
-                );
-                x += run;
+                size_t gIdx = ((size_t)y * outW + x) * 4;
+                grid[gIdx] = cnt ? sr / cnt : 0;
+                grid[gIdx + 1] = cnt ? sg / cnt : 0;
+                grid[gIdx + 2] = cnt ? sb / cnt : 0;
+                grid[gIdx + 3] = cnt ? sa / cnt : 0;
             }
         }
+
+        std::fill(vis.begin(), vis.end(), 0);
+        for (int y = 0; y < outH; ++y) {
+            for (int x = 0; x < outW; ++x) {
+                size_t cell = (size_t)y * outW + x;
+                if (vis[cell] || grid[cell * 4 + 3] < 100) continue;
+                const unsigned char* baseCol = &grid[cell * 4];
+
+                int rw = 1;
+                while (x + rw < outW) {
+                    size_t nc2 = (size_t)y * outW + (x + rw);
+                    if (vis[nc2] || grid[nc2 * 4 + 3] < 100 || !sameCol(baseCol, &grid[nc2 * 4])) break;
+                    ++rw;
+                }
+
+                int rh = 1;
+                while (y + rh < outH) {
+                    bool ok = true;
+                    for (int dx = 0; dx < rw; ++dx) {
+                        size_t nc2 = (size_t)(y + rh) * outW + (x + dx);
+                        if (vis[nc2] || grid[nc2 * 4 + 3] < 100 || !sameCol(baseCol, &grid[nc2 * 4])) { ok = false; break; }
+                    }
+                    if (!ok) break;
+                    ++rh;
+                }
+
+                for (int dy = 0; dy < rh; ++dy)
+                    for (int dx = 0; dx < rw; ++dx)
+                        vis[(size_t)(y + dy) * outW + (x + dx)] = 1;
+
+                int ch = getChan(baseCol[0], baseCol[1], baseCol[2], pal, nc, lvl);
+                lvl += fmt::format(
+                    "1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};",
+                    210.0f + (x + (rw - 1) * 0.5f) * st,
+                    135.0f + (outH - 1 - (y + (rh - 1) * 0.5f)) * st,
+                    ch, ch,
+                    s9 * rw * 1.02f,
+                    s9 * rh * 1.02f,
+                    (totF > 1) ? fmt::format(",57,{}", fg) : ""
+                );
+            }
+        }
+
         if (totF > 1) {
             int sg = 300 + i, pf = 100 + (i == 0 ? totF - 1 : i - 1), ns = 300 + ((i + 1) % totF);
             float cx = 120.0f + i * 20.0f;
@@ -133,7 +153,7 @@ protected:
 
     bool init() {
         if (!Popup::init(350.0f, 185.0f)) return false;
-        this->setTitle("Ultra-Clean GIF & Image Importer");
+        this->setTitle("GIF & Image Importer");
         auto sz = m_mainLayer->getContentSize();
 
         auto row = [&](const char* t, const char* d, float x, TextInput*& o) {
@@ -148,8 +168,8 @@ protected:
             o->setPosition({ sz.width / 2 + x + 38, sz.height - 62 });
             m_mainLayer->addChild(o);
         };
-        row("Width:", "180", -82, m_w);
-        row("Frames:", "30", 78, m_f);
+        row("Width:", "110", -82, m_w);
+        row("Frames:", "24", 78, m_f);
 
         auto m = CCMenu::create();
         m->setPosition({ sz.width / 2, sz.height / 2 });
@@ -169,8 +189,8 @@ protected:
         GifCfg cfg;
         int w = std::atoi(m_w->getString().c_str());
         int f = std::atoi(m_f->getString().c_str());
-        cfg.w = (w >= 1) ? w : 180;
-        cfg.f = (f >= 1) ? f : 30;
+        cfg.w = (w >= 1) ? w : 110;
+        cfg.f = (f >= 1) ? f : 24;
 
         utils::file::FilePickOptions opts;
         this->onClose(nullptr);
