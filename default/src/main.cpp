@@ -288,12 +288,6 @@ struct GdpsHttpHook : Modify<GdpsHttpHook, CCHttpClient> {
             if (custom.find("://") == std::string::npos) {
                 custom = "https://" + custom;
             }
-            size_t schemePos = custom.find("://");
-            size_t pathPos = custom.find('/', schemePos + 3);
-            if (pathPos == std::string::npos) {
-                custom += "/database";
-            }
-
             std::string url = req->getUrl();
             std::string host = std::string("boomlings") + ".com";
             std::string wwwHost = std::string("www.") + host;
@@ -437,8 +431,8 @@ protected:
         this->setTitle("GDPS / Server Switcher");
         auto sz = m_mainLayer->getContentSize();
 
-        auto lbl = CCLabelBMFont::create("Server URL (auto-adds /database):", "bigFont.fnt");
-        lbl->setScale(0.22f);
+        auto lbl = CCLabelBMFont::create("Server Database URL:", "bigFont.fnt");
+        lbl->setScale(0.24f);
         lbl->setPosition({ sz.width / 2, sz.height - 52 });
         m_mainLayer->addChild(lbl);
 
