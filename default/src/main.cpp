@@ -8,6 +8,7 @@
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -69,8 +70,8 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->createObjectsFromString(lvl, true, true); ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-
 static void generateGroqAnim(std::string key, std::string prompt) {
+    key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char c) { return std::isspace(c); }), key.end());
     if (key.empty() || prompt.empty()) { Notification::create("Enter Groq API key & prompt!", NotificationIcon::Warning)->show(); return; }
     Mod::get()->setSavedValue("groq_key", key);
     Notification::create("Groq AI generating animation...", NotificationIcon::Info)->show();
@@ -84,7 +85,11 @@ static void generateGroqAnim(std::string key, std::string prompt) {
     req.header("Content-Type", "application/json");
     req.bodyJSON(body);
     async::spawn(req.post(url), [](web::WebResponse res) {
-        if (!res.ok()) { Notification::create("Groq API error! Check key.", NotificationIcon::Error)->show(); return; }
+        if (!res.ok()) {
+            std::string err = res.string().unwrapOr("No response body");
+            FLAlertLayer::create(fmt::format("Groq Error {}", res.code()), err.substr(0, 220), "OK")->show();
+            return;
+        }
         auto j = res.json(); if (!j.isOk()) return;
         auto txt = j.unwrap()["choices"][0]["message"]["content"].asString();
         if (!txt.isOk()) return;
@@ -105,10 +110,12 @@ protected:
         if (!Popup::init(390.0f, 275.0f)) return false;
         this->setTitle("GIF Importer + Groq AI"); auto sz = m_mainLayer->getContentSize();
         m_key = TextInput::create(330.0f, "Paste Groq API Key (gsk_...)");
-        m_key->setCommonFilter(CommonFilter::Any); m_key->setString(Mod::get()->getSavedValue<std::string>("groq_key", ""));
+        m_key->setCommonFilter(CommonFilter::Any); m_key->setMaxCharCount(120);
+        m_key->setString(Mod::get()->getSavedValue<std::string>("groq_key", ""));
         m_key->setPosition({ sz.width / 2, sz.height - 48 }); m_mainLayer->addChild(m_key);
         m_prm = TextInput::create(330.0f, "AI Prompt (e.g. laser fight scene, neon vortex)...");
-        m_prm->setCommonFilter(CommonFilter::Any); m_prm->setPosition({ sz.width / 2, sz.height - 82 }); m_mainLayer->addChild(m_prm);
+        m_prm->setCommonFilter(CommonFilter::Any); m_prm->setMaxCharCount(200);
+        m_prm->setPosition({ sz.width / 2, sz.height - 82 }); m_mainLayer->addChild(m_prm);
         auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.28f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 118 }); m_mainLayer->addChild(l); o = TextInput::create(65.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 118 }); m_mainLayer->addChild(o); };
         row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
