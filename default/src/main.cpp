@@ -137,7 +137,7 @@ protected:
         if (!Popup::init(370.0f, 210.0f)) return false;
         this->setTitle("Level Transfer & GDPS Switcher");
         auto sz = m_mainLayer->getContentSize();
-        m_url = TextInput::create(310.0f, "Custom Server URL (https://...)");
+        m_url = TextInput::create(310.0f, "GDPS URL (include /database if needed)");
         m_url->setCommonFilter(CommonFilter::Any);
         m_url->setMaxCharCount(160);
         m_url->setString(Mod::get()->getSavedValue<std::string>("gdps_url", ""));
@@ -160,7 +160,7 @@ protected:
     }
     void onSaveUrl(CCObject*) {
         std::string u = m_url->getString();
-        while (!u.empty() && u.back() == '/') u.pop_back();
+        while (!u.empty() && (u.back() == '/' || u.back() == ' ')) u.pop_back();
         Mod::get()->setSavedValue("gdps_url", u);
         Notification::create("Server URL Saved! Restart GD to apply.", NotificationIcon::Success)->show();
     }
@@ -172,15 +172,16 @@ protected:
     void onExport(CCObject*) {
         auto* ed = LevelEditorLayer::get();
         if (!ed || !ed->m_level) return;
-        std::string data = ed->getLevelString();
+        std::string raw = ZipUtils::decompressString(ed->getLevelString(), false, 0);
+        if (raw.empty()) raw = ed->getLevelString();
         std::string name = ed->m_level->m_levelName.empty() ? "exported_level.txt" : (ed->m_level->m_levelName + ".txt");
         utils::file::FilePickOptions opts;
         opts.defaultPath = name;
         this->onClose(nullptr);
-        async::spawn(utils::file::pick(utils::file::PickMode::SaveFile, opts), [data](auto res) {
+        async::spawn(utils::file::pick(utils::file::PickMode::SaveFile, opts), [raw](auto res) {
             if (res.isOk()) if (auto opt = res.unwrap()) {
                 std::ofstream out(opt.value().native(), std::ios::binary);
-                if (out.is_open()) { out << data; Notification::create("Level Exported!", NotificationIcon::Success)->show(); }
+                if (out.is_open()) { out << raw; Notification::create("Level Exported!", NotificationIcon::Success)->show(); }
             }
         });
     }
@@ -192,6 +193,7 @@ protected:
                 std::ifstream in(opt.value().native(), std::ios::binary);
                 if (!in.is_open()) return;
                 std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                if (data.rfind("H4sI", 0) == 0) data = ZipUtils::decompressString(data, false, 0);
                 if (auto* ed = LevelEditorLayer::get()) {
                     ed->createObjectsFromString(data, true, true);
                     ed->updateOptions();
@@ -280,10 +282,12 @@ struct ServerHook : Modify<ServerHook, CCHttpClient> {
         std::string custom = Mod::get()->getSavedValue<std::string>("gdps_url", "");
         if (!custom.empty() && req) {
             std::string url = req->getUrl();
-            const std::string target = "https://boomlings.com";
-            const std::string targetHttp = "http://boomlings.com";
-            if (url.rfind(target, 0) == 0) req->setUrl((custom + url.substr(target.size())).c_str());
-            else if (url.rfind(targetHttp, 0) == 0) req->setUrl((custom + url.substr(targetHttp.size())).c_str());
+            std::string needle = std::string("boomlings.") + "com/database";
+            size_t pos = url.find(needle);
+            if (pos != std::string::npos) {
+                std::string tail = url.substr(pos + needle.size());
+                req->setUrl((custom + tail).c_str());
+            }
         }
         CCHttpClient::send(req);
     }
