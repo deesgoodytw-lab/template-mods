@@ -11,22 +11,26 @@
 #include <cmath>
 #include <fstream>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
+// Physics modes: 0 = PASS, 1 = SOLID, 2 = JELLY, 3 = BOUNCE, 4 = WOBBLE
 struct GifCfg {
     int w = 96, f = 20;
     float spd = 1.0f;
     bool unl = false, fit = true, solidAll = false;
-    std::set<int> solidKeys;
+    std::map<int, int> colorPhys;
 };
 
 static int quantKey(unsigned char r, unsigned char g, unsigned char b) {
     int qr = (r / 12) * 12, qg = (g / 12) * 12, qb = (b / 12) * 12;
     return (qr << 16) | (qg << 8) | qb;
+}
+
+static int slotForKey(int k) {
+    return (int)(((unsigned int)k * 2654435761u) % 12u);
 }
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
@@ -38,7 +42,7 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     int qr = (k >> 16) & 255, qg = (k >> 8) & 255, qb = k & 255;
     auto it = pal.find(k);
     if (it != pal.end()) return it->second;
-    if (nc <= 990) {
+    if (nc <= 940) {
         int ch = nc++;
         pal[k] = ch;
         ts += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (ch % 300), qr, qg, qb, ch);
@@ -54,17 +58,70 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     return bestCh;
 }
 
-static bool isKeySolid(int k, const GifCfg& cfg) {
-    if (cfg.solidAll) return true;
-    if (cfg.solidKeys.empty()) return false;
-    if (cfg.solidKeys.count(k)) return true;
+static int getPhysForColor(int k, const GifCfg& cfg, int& slotOut) {
+    if (cfg.solidAll) { slotOut = -1; return 1; }
+    if (cfg.colorPhys.empty()) { slotOut = -1; return 0; }
     int r = (k >> 16) & 255, g = (k >> 8) & 255, b = k & 255;
-    for (int sk : cfg.solidKeys) {
-        int sr = (sk >> 16) & 255, sg = (sk >> 8) & 255, sb = sk & 255;
-        if (std::abs(r - sr) <= 24 && std::abs(g - sg) <= 24 && std::abs(b - sb) <= 24) return true;
+    int bestMode = 0, bestKey = 0, bestDist = 999999;
+    for (auto const& [sk, mode] : cfg.colorPhys) {
+        if (mode > 0) {
+            int sr = (sk >> 16) & 255, sg = (sk >> 8) & 255, sb = sk & 255;
+            int d = std::abs(r - sr) + std::abs(g - sg) + std::abs(b - sb);
+            if (d <= 72 && d < bestDist) {
+                bestDist = d;
+                bestMode = mode;
+                bestKey = sk;
+            }
+        }
     }
-    return false;
+    slotOut = (bestMode > 0) ? slotForKey(bestKey) : -1;
+    return bestMode;
 }
+static void appendSoftPhysicsTriggers(std::string& lvl, const GifCfg& cfg) {
+    bool usedSlot[12] = { false };
+    int idx = 0;
+    for (auto const& [sk, mode] : cfg.colorPhys) {
+        if (mode <= 1) continue;
+        int slot = slotForKey(sk);
+        if (usedSlot[slot]) continue;
+        usedSlot[slot] = true;
+
+        int pGrp = 951 + slot;
+        int sGrp = 971 + slot;
+        float tx = 60.0f + idx * 25.0f;
+
+        if (mode == 2) {
+            lvl += fmt::format(
+                "1,1595,2,{:.1f},3,480,51,{},87,1;"
+                "1,901,2,{:.1f},3,510,51,{},28,0,29,-6,10,0.12,30,1,57,{},62,1,87,1;"
+                "1,901,2,{:.1f},3,540,51,{},28,0,29,6,10,0.35,30,6,57,{},62,1,87,1;",
+                tx, sGrp, tx, pGrp, sGrp, tx + 4.0f, pGrp, sGrp
+            );
+        } else if (mode == 3) {
+            lvl += fmt::format(
+                "1,1595,2,{:.1f},3,480,51,{},87,1;"
+                "1,901,2,{:.1f},3,510,51,{},28,0,29,12,10,0.14,30,6,57,{},62,1,87,1;"
+                "1,901,2,{:.1f},3,540,51,{},28,0,29,-12,10,0.28,30,6,57,{},62,1,87,1;",
+                tx, sGrp, tx, pGrp, sGrp, tx + 4.0f, pGrp, sGrp
+            );
+        } else if (mode == 4) {
+            int loopA = 985 + (slot % 6) * 2;
+            int loopB = loopA + 1;
+            lvl += fmt::format(
+                "1,1268,2,60,3,{},51,{},63,0;"
+                "1,901,2,{:.1f},3,510,51,{},28,4,29,-3,10,0.45,30,1,57,{},62,1,87,1;"
+                "1,1268,2,{:.1f},3,540,51,{},63,0.45,57,{},62,1,87,1;"
+                "1,901,2,{:.1f},3,570,51,{},28,-4,29,3,10,0.45,30,1,57,{},62,1,87,1;"
+                "1,1268,2,{:.1f},3,600,51,{},63,0.45,57,{},62,1,87,1;",
+                480 + idx * 12, loopA,
+                tx, pGrp, loopA, tx, loopB, loopA,
+                tx + 8.0f, pGrp, loopB, tx + 8.0f, loopA, loopB
+            );
+        }
+        ++idx;
+    }
+}
+
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -123,12 +180,27 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 int ch = getChan(r, g, b, pal, nc, lvl);
                 float bx = 210.0f + (x + (run - 1) * 0.5f) * st;
                 float by = 135.0f + (outH - 1 - y) * st;
-                std::string grpStr = (totF > 1) ? fmt::format(",57,{}", fg) : "";
+
+                int slot = -1;
+                int physMode = getPhysForColor(quantKey(r, g, b), cfg, slot);
+                int pGrp = (slot >= 0) ? (951 + slot) : 0;
+
+                std::string grpStr;
+                if (totF > 1 && pGrp > 0) grpStr = fmt::format(",57,{}.{}", fg, pGrp);
+                else if (totF > 1) grpStr = fmt::format(",57,{}", fg);
+                else if (pGrp > 0) grpStr = fmt::format(",57,{}", pGrp);
+
                 lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", bx, by, ch, ch, s9 * run * 1.03f, s9 * 1.04f, grpStr);
 
-                if (isKeySolid(quantKey(r, g, b), cfg)) {
-                    std::string hitGrp = (totF > 1) ? fmt::format(",57,{}.996", fg) : ",57,996";
+                if (physMode > 0) {
+                    std::string hitGrp = ",57,996";
+                    if (totF > 1 && pGrp > 0) hitGrp = fmt::format(",57,{}.{}.996", fg, pGrp);
+                    else if (totF > 1) hitGrp = fmt::format(",57,{}.996", fg);
+                    else if (pGrp > 0) hitGrp = fmt::format(",57,{}.996", pGrp);
                     lvl += fmt::format("1,1,2,{:.2f},3,{:.2f},128,{:.3f},129,{:.3f}{};", bx, by, bs * run, bs, hitGrp);
+                    if (physMode == 3 && (x % 3 == 0)) {
+                        lvl += fmt::format("1,35,2,{:.2f},3,{:.2f},32,{:.3f}{};", bx, by + st * 0.55f, bs * 1.1f, hitGrp);
+                    }
                 }
                 x += run;
             }
@@ -146,6 +218,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
         }
     }
     if (totF > 1) lvl += "1,1268,2,60,3,360,51,300,63,0;";
+    if (!cfg.solidAll && !cfg.colorPhys.empty()) appendSoftPhysicsTriggers(lvl, cfg);
     if (dly) stbi_image_free(dly);
     stbi_image_free(data);
 
@@ -153,7 +226,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -179,17 +251,18 @@ static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
     return res;
 }
+
 class GifColorSelectPopup : public geode::Popup {
 protected:
     asp::fs::Path m_path;
     GifCfg m_cfg;
     std::vector<int> m_colors;
-    std::set<int> m_selected;
+    std::map<int, int> m_modes;
 
     bool init(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
-        if (!Popup::init(380.0f, 240.0f)) return false;
+        if (!Popup::init(400.0f, 250.0f)) return false;
         m_path = path; m_cfg = cfg; m_colors = colors;
-        this->setTitle("Tap Colors That Can Be Touched");
+        this->setTitle("Tap Color: PASS / SOLID / JELLY / BOUNCE / WOBBLE");
         auto sz = m_mainLayer->getContentSize();
 
         auto m = CCMenu::create();
@@ -198,29 +271,30 @@ protected:
 
         for (size_t i = 0; i < m_colors.size(); ++i) {
             int k = m_colors[i];
+            m_modes[k] = 0;
             ccColor3B col = { (GLubyte)((k >> 16) & 255), (GLubyte)((k >> 8) & 255), (GLubyte)(k & 255) };
-            auto sq = CCLayerColor::create({ col.r, col.g, col.b, 255 }, 38.0f, 38.0f);
+            auto sq = CCLayerColor::create({ col.r, col.g, col.b, 255 }, 42.0f, 42.0f);
             sq->ignoreAnchorPointForPosition(false);
             sq->setAnchorPoint({ 0.5f, 0.5f });
             auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(GifColorSelectPopup::onToggleColor));
             btn->setTag((int)i);
-            float gx = -125.0f + (i % 6) * 50.0f;
-            float gy = 38.0f - (i / 6) * 52.0f;
+            float gx = -132.0f + (i % 6) * 53.0f;
+            float gy = 40.0f - (i / 6) * 56.0f;
             btn->setPosition({ gx, gy });
             m->addChild(btn);
 
             auto tag = CCLabelBMFont::create("PASS", "bigFont.fnt");
-            tag->setScale(0.22f);
-            tag->setPosition({ 19.0f, 19.0f });
+            tag->setScale(0.20f);
+            tag->setPosition({ 21.0f, 21.0f });
             tag->setTag(500);
             sq->addChild(tag);
         }
 
         auto buildBtn = CCMenuItemSpriteExtra::create(
-            ButtonSprite::create("Build Color-Solid GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f),
+            ButtonSprite::create("Build Soft-Body GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f),
             this, menu_selector(GifColorSelectPopup::onBuild)
         );
-        buildBtn->setPosition({ 0, -82 });
+        buildBtn->setPosition({ 0, -86 });
         m->addChild(buildBtn);
         return true;
     }
@@ -230,17 +304,25 @@ protected:
         int idx = btn->getTag();
         if (idx < 0 || idx >= (int)m_colors.size()) return;
         int k = m_colors[idx];
-        bool nowSolid = !m_selected.count(k);
-        if (nowSolid) m_selected.insert(k); else m_selected.erase(k);
+        int nextMode = (m_modes[k] + 1) % 5;
+        m_modes[k] = nextMode;
+        const char* names[5] = { "PASS", "SOLID", "JELLY", "BOUNCE", "WOBBLE" };
+        ccColor3B cols[5] = {
+            { 255, 255, 255 },
+            { 120, 255, 120 },
+            { 80, 235, 255 },
+            { 255, 140, 255 },
+            { 255, 225, 90 }
+        };
         if (auto* lbl = static_cast<CCLabelBMFont*>(btn->getNormalImage()->getChildByTag(500))) {
-            lbl->setString(nowSolid ? "SOLID" : "PASS");
-            lbl->setColor(nowSolid ? ccColor3B{ 120, 255, 120 } : ccColor3B{ 255, 255, 255 });
+            lbl->setString(names[nextMode]);
+            lbl->setColor(cols[nextMode]);
         }
     }
 
     void onBuild(CCObject*) {
         m_cfg.solidAll = false;
-        m_cfg.solidKeys = m_selected;
+        m_cfg.colorPhys = m_modes;
         auto p = m_path; auto c = m_cfg;
         this->onClose(nullptr);
         if (auto* ed = LevelEditorLayer::get()) importGif(ed, p, c);
@@ -337,7 +419,7 @@ protected:
 
     bool init() {
         if (!Popup::init(420.0f, 250.0f)) return false;
-        this->setTitle("GIF Importer & Collision Picker");
+        this->setTitle("GIF Importer & Soft-Body Physics");
         auto sz = m_mainLayer->getContentSize();
 
         auto row = [&](const char* t, const char* d, float x, CommonFilter flt, TextInput*& o) {
