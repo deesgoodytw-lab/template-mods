@@ -72,9 +72,14 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
 }
 static void sendGroqChat(std::string key, std::string model, std::string prompt) {
     std::vector<matjson::Value> msgs;
-    msgs.push_back(matjson::makeObject({ { "role", "system" }, { "content", "Output ONLY raw Geometry Dash level string objects separated by semicolons, NO markdown or text. Build complex animated scenes around X=240..600, Y=120..360 using solid blocks (ID 917,21,chan,22,chan,128,sx,129,sy,57,grp), Color triggers at X=0 (ID 899,7,r,8,g,9,b,23,chan), Move triggers (ID 901,51,grp,28,dx,29,dy,10,dur,30,1), Rotate triggers (ID 1346,51,grp,68,deg,10,dur), and Spawn trigger loops (ID 1268)." } }));
-    msgs.push_back(matjson::makeObject({ { "role", "user" }, { "content", prompt } }));
-    matjson::Value body = matjson::makeObject({ { "model", model }, { "messages", msgs } });
+    msgs.push_back(matjson::makeObject({ { "role", "system" }, { "content",
+        "You are a Geometry Dash level-string generator. Output ONLY valid GD objects separated by semicolons, NO markdown, NO explanation. "
+        "Use solid blocks (ID 917: 1,917,2,x,3,y,21,chan,22,chan,128,sx,129,sy,57,grp;), Color triggers at X=0 (ID 899: 1,899,2,0,3,y,7,r,8,g,9,b,23,chan;), "
+        "Move triggers (ID 901: 1,901,2,x,3,y,51,grp,28,dx,29,dy,10,dur,30,1;), Rotate triggers (ID 1346: 1,1346,2,x,3,y,51,grp,68,deg,10,dur;), and Spawn loops (ID 1268). "
+        "Build around X=240..650, Y=120..360 using channels 10..40 and groups 10..40. Example: "
+        "1,899,2,0,3,270,7,0,8,255,9,220,23,10;1,917,2,300,3,210,21,10,22,10,128,4,129,4,57,10;1,901,2,240,3,330,51,10,28,120,29,60,10,1.5,30,4;" } }));
+    msgs.push_back(matjson::makeObject({ { "role", "user" }, { "content", "Build an animated GD scene for: " + prompt } }));
+    matjson::Value body = matjson::makeObject({ { "model", model }, { "messages", msgs }, { "temperature", 0.4 }, { "max_tokens", 2048 } });
     std::string url = fmt::format("https://api.{}.com/openai/v1/chat/completions", "groq");
     auto req = web::WebRequest();
     req.header("Authorization", "Bearer " + key);
@@ -90,11 +95,17 @@ static void sendGroqChat(std::string key, std::string model, std::string prompt)
         auto txt = j.unwrap()["choices"][0]["message"]["content"].asString();
         if (!txt.isOk()) return;
         std::string raw = txt.unwrap(), clean;
+        if (auto th = raw.find("</think>"); th != std::string::npos) raw = raw.substr(th + 8);
         for (size_t p = 0; (p = raw.find("1,", p)) != std::string::npos; ) {
             size_t end = raw.find(';', p); if (end == std::string::npos) break;
-            clean += raw.substr(p, end - p + 1); p = end + 1;
+            std::string seg = raw.substr(p, end - p + 1);
+            if (seg.find(",2,") != std::string::npos && seg.find(",3,") != std::string::npos) clean += seg;
+            p = end + 1;
         }
-        if (clean.empty()) { Notification::create("AI returned no valid GD objects!", NotificationIcon::Warning)->show(); return; }
+        if (clean.empty()) {
+            FLAlertLayer::create("AI Output Debug", raw.substr(0, 240), "OK")->show();
+            return;
+        }
         if (auto* ed = LevelEditorLayer::get()) { ed->createObjectsFromString(clean, true, true); ed->updateOptions(); Notification::create(fmt::format("Built with {}!", model), NotificationIcon::Success)->show(); }
     });
 }
@@ -103,7 +114,7 @@ static void generateGroqAnim(std::string key, std::string prompt) {
     key.erase(std::remove_if(key.begin(), key.end(), [](unsigned char c) { return std::isspace(c); }), key.end());
     if (key.empty() || prompt.empty()) { Notification::create("Enter Groq API key & prompt!", NotificationIcon::Warning)->show(); return; }
     Mod::get()->setSavedValue("groq_key", key);
-    Notification::create("Groq AI picking active model...", NotificationIcon::Info)->show();
+    Notification::create("Groq AI picking best model...", NotificationIcon::Info)->show();
     std::string mUrl = fmt::format("https://api.{}.com/openai/v1/models", "groq");
     auto req = web::WebRequest();
     req.header("Authorization", "Bearer " + key);
@@ -113,18 +124,19 @@ static void generateGroqAnim(std::string key, std::string prompt) {
             FLAlertLayer::create(fmt::format("Groq Auth Error {}", res.code()).c_str(), err.substr(0, 220), "OK")->show();
             return;
         }
-        std::string chosen;
+        std::string chosen, fallback;
         if (auto j = res.json(); j.isOk()) {
             if (auto arr = j.unwrap()["data"].asArray(); arr.isOk()) {
                 for (auto& item : arr.unwrap()) {
                     auto idRes = item["id"].asString(); if (!idRes.isOk()) continue;
                     std::string id = idRes.unwrap();
                     if (id.find("whisper") != std::string::npos || id.find("guard") != std::string::npos || id.find("tts") != std::string::npos || id.find("safeguard") != std::string::npos) continue;
-                    chosen = id;
-                    if (id.find("70b") != std::string::npos || id.find("llama") != std::string::npos || id.find("qwen") != std::string::npos || id.find("gpt") != std::string::npos) break;
+                    fallback = id;
+                    if (id.find("qwen") != std::string::npos || id.find("70b") != std::string::npos || id.find("gpt-oss") != std::string::npos || id.find("deepseek") != std::string::npos || id.find("kimi") != std::string::npos) { chosen = id; break; }
                 }
             }
         }
+        if (chosen.empty()) chosen = fallback;
         if (chosen.empty()) { Notification::create("No active text models on key!", NotificationIcon::Error)->show(); return; }
         sendGroqChat(key, chosen, prompt);
     });
