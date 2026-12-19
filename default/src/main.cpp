@@ -158,8 +158,8 @@ struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
         float cooldown = 0.0f;
     };
 
-    bool init(GJGameLevel* lvl, bool useReplay, bool dontCreateObjects) {
-        if (!PlayLayer::init(lvl, useReplay, dontCreateObjects)) return false;
+    bool init(GJGameLevel* lvl, bool dontCreateObjects) {
+        if (!PlayLayer::init(lvl, dontCreateObjects)) return false;
         m_fields->portals.clear();
         if (m_objects) {
             for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
