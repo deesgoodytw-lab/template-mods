@@ -1,6 +1,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 #include <Geode/Geode.hpp>
+#include <Geode/modify/CCHttpClient.hpp>
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/modify/GJGarageLayer.hpp>
 #include <Geode/modify/GameManager.hpp>
@@ -38,6 +39,12 @@ static std::vector<SkinFrame> s_skinFrames;
 static int s_skinIdx = 0;
 static float s_skinTimer = 0.0f;
 static unsigned int s_lastTickFrame = 0;
+
+static std::string getCustomServerUrl() {
+    std::string url = Mod::get()->getSavedValue<std::string>("gdps_url", "");
+    while (!url.empty() && url.back() == '/') url.pop_back();
+    return url;
+}
 
 static int getLootMult() {
     int64_t val = Mod::get()->getSavedValue<int64_t>("loot_mult", 1);
@@ -273,6 +280,25 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
+struct GdpsHttpHook : Modify<GdpsHttpHook, CCHttpClient> {
+    void send(CCHttpRequest* req) {
+        std::string custom = getCustomServerUrl();
+        if (!custom.empty() && req) {
+            std::string url = req->getUrl();
+            const std::string orig1 = "https://boomlings.com";
+            const std::string orig2 = "http://boomlings.com";
+            if (url.rfind(orig1, 0) == 0) {
+                url.replace(0, orig1.size(), custom);
+                req->setUrl(url.c_str());
+            } else if (url.rfind(orig2, 0) == 0) {
+                url.replace(0, orig2.size(), custom);
+                req->setUrl(url.c_str());
+            }
+        }
+        CCHttpClient::send(req);
+    }
+};
+
 struct SafeStatMultiplierHook : Modify<SafeStatMultiplierHook, GameStatsManager> {
     void incrementStat(const char* key, int amount) {
         int mult = getLootMult();
@@ -331,7 +357,6 @@ struct OptionalIconUnlockHook : Modify<OptionalIconUnlockHook, GameManager> {
         return GameManager::isColorUnlocked(id, type);
     }
 };
-
 struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
     struct Fields {
         CCSprite* skinSprite = nullptr;
@@ -385,6 +410,70 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
         setDefaultPartsVisible(false);
     }
 };
+
+class ServerSwitchPopup : public geode::Popup {
+protected:
+    TextInput* m_urlInput = nullptr;
+
+    bool init() {
+        if (!Popup::init(380.0f, 195.0f)) return false;
+        this->setTitle("GDPS / Server Switcher");
+        auto sz = m_mainLayer->getContentSize();
+
+        auto lbl = CCLabelBMFont::create("Server Database URL:", "bigFont.fnt");
+        lbl->setScale(0.24f);
+        lbl->setPosition({ sz.width / 2, sz.height - 52 });
+        m_mainLayer->addChild(lbl);
+
+        m_urlInput = TextInput::create(320.0f, "https://your-gdps.com");
+        m_urlInput->setString(getCustomServerUrl());
+        m_urlInput->setCommonFilter(CommonFilter::Any);
+        m_urlInput->setPosition({ sz.width / 2, sz.height - 84 });
+        m_mainLayer->addChild(m_urlInput);
+
+        auto m = CCMenu::create();
+        m->setPosition({ sz.width / 2, sz.height / 2 });
+        m_mainLayer->addChild(m);
+
+        auto saveBtn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Save Server", "goldFont.fnt", "GJ_button_01.png", 0.56f),
+            this, menu_selector(ServerSwitchPopup::onSave)
+        );
+        saveBtn->setPosition({ -82, -52 });
+        m->addChild(saveBtn);
+
+        auto resetBtn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Reset Official", "goldFont.fnt", "GJ_button_06.png", 0.56f),
+            this, menu_selector(ServerSwitchPopup::onReset)
+        );
+        resetBtn->setPosition({ 82, -52 });
+        m->addChild(resetBtn);
+        return true;
+    }
+
+    void onSave(CCObject*) {
+        std::string url = m_urlInput->getString();
+        while (!url.empty() && (url.back() == ' ' || url.back() == '/')) url.pop_back();
+        Mod::get()->setSavedValue<std::string>("gdps_url", url);
+        this->onClose(nullptr);
+        Notification::create(url.empty() ? "Using Official GD Server" : "Switched GDPS Server!", NotificationIcon::Success)->show();
+    }
+
+    void onReset(CCObject*) {
+        Mod::get()->setSavedValue<std::string>("gdps_url", "");
+        this->onClose(nullptr);
+        Notification::create("Reset to Official GD Server!", NotificationIcon::Info)->show();
+    }
+
+public:
+    static ServerSwitchPopup* create() {
+        auto r = new ServerSwitchPopup();
+        if (r && r->init()) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r);
+        return nullptr;
+    }
+};
+
 class LootMultPopup : public geode::Popup {
 protected:
     TextInput* m_mult = nullptr;
@@ -441,7 +530,6 @@ public:
         return nullptr;
     }
 };
-
 struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
     struct Fields {
         TextInput* sizeInput = nullptr;
@@ -570,6 +658,7 @@ struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
         Notification::create("Restored Default Icon!", NotificationIcon::Info)->show();
     }
 };
+
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -595,7 +684,6 @@ static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
     return res;
 }
-
 class GifColorSelectPopup : public geode::Popup {
 protected:
     asp::fs::Path m_path;
@@ -671,14 +759,15 @@ public:
         return nullptr;
     }
 };
+
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr, *m_skinSz = nullptr;
     CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_sol = nullptr, *m_ico = nullptr;
 
     bool init() {
-        if (!Popup::init(435.0f, 260.0f)) return false;
-        this->setTitle("GIF Importer, Skin & Safe Multiplier");
+        if (!Popup::init(445.0f, 260.0f)) return false;
+        this->setTitle("GIF Importer, Skin, Multiplier & GDPS");
         auto sz = m_mainLayer->getContentSize();
 
         auto row = [&](const char* t, const char* d, float x, CommonFilter flt, TextInput*& o) {
@@ -719,20 +808,23 @@ protected:
         tog("All Solid", 12, 24, false, m_sol);
         tog("All Icons", 112, 24, isUnlockIconsOn(), m_ico);
 
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.55f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ -92, -30 }); m->addChild(btn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.54f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ -94, -30 }); m->addChild(btn);
 
-        auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Solid by Color", "goldFont.fnt", "GJ_button_02.png", 0.55f), this, menu_selector(GifPopup::onPickColor));
+        auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Solid by Color", "goldFont.fnt", "GJ_button_02.png", 0.54f), this, menu_selector(GifPopup::onPickColor));
         colBtn->setPosition({ 94, -30 }); m->addChild(colBtn);
 
-        auto skinBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Custom Skin", "goldFont.fnt", "GJ_button_04.png", 0.48f), this, menu_selector(GifPopup::onPickSkin));
-        skinBtn->setPosition({ -125, -86 }); m->addChild(skinBtn);
+        auto skinBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Custom Skin", "goldFont.fnt", "GJ_button_04.png", 0.44f), this, menu_selector(GifPopup::onPickSkin));
+        skinBtn->setPosition({ -155, -86 }); m->addChild(skinBtn);
 
-        auto clearBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Skin", "goldFont.fnt", "GJ_button_06.png", 0.48f), this, menu_selector(GifPopup::onClearSkin));
-        clearBtn->setPosition({ 0, -86 }); m->addChild(clearBtn);
+        auto clearBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Skin", "goldFont.fnt", "GJ_button_06.png", 0.44f), this, menu_selector(GifPopup::onClearSkin));
+        clearBtn->setPosition({ -52, -86 }); m->addChild(clearBtn);
 
-        auto multBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Safe Multi", "goldFont.fnt", "GJ_button_05.png", 0.48f), this, menu_selector(GifPopup::onLootMult));
-        multBtn->setPosition({ 125, -86 }); m->addChild(multBtn);
+        auto multBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Safe Multi", "goldFont.fnt", "GJ_button_05.png", 0.44f), this, menu_selector(GifPopup::onLootMult));
+        multBtn->setPosition({ 52, -86 }); m->addChild(multBtn);
+
+        auto srvBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Servers", "goldFont.fnt", "GJ_button_03.png", 0.44f), this, menu_selector(GifPopup::onServerSwitch));
+        srvBtn->setPosition({ 155, -86 }); m->addChild(srvBtn);
         return true;
     }
 
@@ -755,6 +847,7 @@ protected:
         return cfg;
     }
 
+    void onServerSwitch(CCObject*) { readCfg(); this->onClose(nullptr); ServerSwitchPopup::create()->show(); }
     void onLootMult(CCObject*) { readCfg(); this->onClose(nullptr); LootMultPopup::create()->show(); }
     void onPickSkin(CCObject*) { readCfg(); this->onClose(nullptr); openSkinPicker(); }
     void onClearSkin(CCObject*) {
