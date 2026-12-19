@@ -155,12 +155,13 @@ static void placeModePortal(LevelEditorLayer* ed) {
 struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
     struct Fields {
         std::vector<CCPoint> portals;
-        float cooldown = 0.0f;
+        bool insidePortal = false;
     };
 
     bool init(GJGameLevel* lvl, bool dontCreateObjects) {
         if (!PlayLayer::init(lvl, dontCreateObjects)) return false;
         m_fields->portals.clear();
+        m_fields->insidePortal = false;
         if (m_objects) {
             for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
                 if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
@@ -176,20 +177,27 @@ struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
     void postUpdate(float dt) {
         PlayLayer::postUpdate(dt);
         if (m_fields->portals.empty() || !m_player1) return;
-        if (m_fields->cooldown > 0.0f) { m_fields->cooldown -= dt; return; }
         auto pPos = m_player1->getPosition();
+        bool touchingAny = false;
         for (auto const& pt : m_fields->portals) {
-            if (std::abs(pPos.x - pt.x) < 24.0f && std::abs(pPos.y - pt.y) < 48.0f) {
-                m_fields->cooldown = 0.75f;
-                bool nextPlat = !m_isPlatformer;
-                m_isPlatformer = nextPlat;
-                if (m_levelSettings) m_levelSettings->m_platformerMode = nextPlat;
-                m_player1->togglePlatformerMode(nextPlat);
-                if (m_player2) m_player2->togglePlatformerMode(nextPlat);
-                if (m_uiLayer) m_uiLayer->togglePlatformerMode(nextPlat);
+            if (std::abs(pPos.x - pt.x) < 28.0f && std::abs(pPos.y - pt.y) < 52.0f) {
+                touchingAny = true;
+                if (!m_fields->insidePortal) {
+                    m_fields->insidePortal = true;
+                    bool nextPlat = !m_isPlatformer;
+                    m_isPlatformer = nextPlat;
+                    m_player1->m_isPlatformer = nextPlat;
+                    m_player1->togglePlatformerMode(nextPlat);
+                    if (m_player2) {
+                        m_player2->m_isPlatformer = nextPlat;
+                        m_player2->togglePlatformerMode(nextPlat);
+                    }
+                    if (m_uiLayer) m_uiLayer->togglePlatformerMode(nextPlat);
+                }
                 break;
             }
         }
+        if (!touchingAny) m_fields->insidePortal = false;
     }
 };
 
