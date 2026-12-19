@@ -18,18 +18,28 @@ using namespace geode::prelude;
 struct GifCfg { int w = 96, f = 20; float d = 0.08f; bool unl = false, fit = true; };
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
-    return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16;
+    return std::abs((int)a[0] - b[0]) <= 14 && std::abs((int)a[1] - b[1]) <= 14 && std::abs((int)a[2] - b[2]) <= 14;
 }
 
 static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nc, std::string& ts) {
-    int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8;
+    int qr = (r / 12) * 12, qg = (g / 12) * 12, qb = (b / 12) * 12;
     int k = (qr << 16) | (qg << 8) | qb;
     auto it = pal.find(k);
     if (it != pal.end()) return it->second;
-    int ch = (nc <= 950) ? nc++ : 10;
-    pal[k] = ch;
-    ts += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (ch % 300), qr, qg, qb, ch);
-    return ch;
+    if (nc <= 990) {
+        int ch = nc++;
+        pal[k] = ch;
+        ts += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (ch % 300), qr, qg, qb, ch);
+        return ch;
+    }
+    int bestCh = 10, bestDist = 99999999;
+    for (auto const& [pk, pch] : pal) {
+        int pr = (pk >> 16) & 255, pg = (pk >> 8) & 255, pb = pk & 255;
+        int dist = (qr - pr) * (qr - pr) + (qg - pg) * (qg - pg) + (qb - pb) * (qb - pb);
+        if (dist < bestDist) { bestDist = dist; bestCh = pch; }
+    }
+    pal[k] = bestCh;
+    return bestCh;
 }
 
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
@@ -118,7 +128,6 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr;
