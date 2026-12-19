@@ -288,20 +288,21 @@ struct GdpsHttpHook : Modify<GdpsHttpHook, CCHttpClient> {
             if (custom.find("://") == std::string::npos) {
                 custom = "https://" + custom;
             }
-            const std::string dbSuffix = "/database";
-            if (custom.size() < dbSuffix.size() ||
-                custom.compare(custom.size() - dbSuffix.size(), dbSuffix.size(), dbSuffix) != 0) {
-                custom += dbSuffix;
+            size_t schemePos = custom.find("://");
+            size_t pathPos = custom.find('/', schemePos + 3);
+            if (pathPos == std::string::npos) {
+                custom += "/database";
             }
 
             std::string url = req->getUrl();
-            std::string wHost = std::string("w") + "https://boomlings.com";
-            std::string bHost = "https://boomlings.com";
+            std::string host = std::string("boomlings") + ".com";
+            std::string wwwHost = std::string("www.") + host;
+            std::string dbPath = "/database";
             std::string targets[4] = {
-                "https://" + wHost,
-                "http://" + wHost,
-                "https://" + bHost,
-                "http://" + bHost
+                std::string("https://") + wwwHost + dbPath,
+                std::string("http://") + wwwHost + dbPath,
+                std::string("https://") + host + dbPath,
+                std::string("http://") + host + dbPath
             };
             for (const auto& prefix : targets) {
                 if (url.rfind(prefix, 0) == 0) {
