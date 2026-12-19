@@ -237,7 +237,6 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
         if (m_iconGlow) m_iconGlow->setVisible(vis);
         if (m_vehicleSprite) m_vehicleSprite->setVisible(vis);
         if (m_vehicleSpriteSecondary) m_vehicleSpriteSecondary->setVisible(vis);
-        if (m_birdDome) m_birdDome->setVisible(vis);
     }
 
     void update(float dt) {
@@ -516,7 +515,7 @@ protected:
                 if (cols.empty()) {
                     if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
                 } else {
-                    GifSoftColorPopup::create(opt.value(), cfg, cols)->show();
+                    GifColorSelectPopup::create(opt.value(), cfg, cols)->show();
                 }
             }
         });
