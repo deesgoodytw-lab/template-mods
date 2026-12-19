@@ -15,7 +15,7 @@
 
 using namespace geode::prelude;
 
-struct GifCfg { int w = 96, f = 20; float d = 0.08f; bool unl = false, fit = true; };
+struct GifCfg { int w = 96, f = 20; float spd = 1.0f; bool unl = false, fit = true; };
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
     return std::abs((int)a[0] - b[0]) <= 14 && std::abs((int)a[1] - b[1]) <= 14 && std::abs((int)a[2] - b[2]) <= 14;
@@ -72,7 +72,8 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     for (int i = 0; i < totF; ++i) {
         int fg = 100 + i;
         const unsigned char* ptr = data + (i * stride);
-        float delay = (dly && dly[i] > 0) ? std::clamp(dly[i] / 100.0f, 0.03f, 2.0f) : cfg.d;
+        float rawSec = (dly && dly[i] > 0) ? (dly[i] / 1000.0f) : 0.06f;
+        float delay = std::clamp(rawSec / std::max(0.1f, cfg.spd), 0.01f, 2.0f);
 
         for (int y = 0; y < outH; ++y) {
             int y0 = (y * h) / outH, y1 = std::max(y0 + 1, ((y + 1) * h) / outH);
@@ -130,27 +131,28 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
 }
 class GifPopup : public geode::Popup {
 protected:
-    TextInput *m_w = nullptr, *m_f = nullptr;
+    TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
     CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
 
     bool init() {
-        if (!Popup::init(370.0f, 225.0f)) return false;
+        if (!Popup::init(395.0f, 225.0f)) return false;
         this->setTitle("GIF & Image Importer");
         auto sz = m_mainLayer->getContentSize();
 
-        auto row = [&](const char* t, const char* d, float x, TextInput*& o) {
+        auto row = [&](const char* t, const char* d, float x, CommonFilter flt, TextInput*& o) {
             auto l = CCLabelBMFont::create(t, "bigFont.fnt");
-            l->setScale(0.3f);
-            l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 });
+            l->setScale(0.26f);
+            l->setPosition({ sz.width / 2 + x - 32, sz.height - 58 });
             m_mainLayer->addChild(l);
-            o = TextInput::create(70.0f, d);
+            o = TextInput::create(54.0f, d);
             o->setString(d);
-            o->setCommonFilter(CommonFilter::Uint);
-            o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 });
+            o->setCommonFilter(flt);
+            o->setPosition({ sz.width / 2 + x + 28, sz.height - 58 });
             m_mainLayer->addChild(o);
         };
-        row("Width:", "96", -85, m_w);
-        row("Frames:", "20", 75, m_f);
+        row("Width:", "96", -125, CommonFilter::Uint, m_w);
+        row("Frames:", "20", -5, CommonFilter::Uint, m_f);
+        row("Speed:", "1.0", 118, CommonFilter::Float, m_s);
 
         auto m = CCMenu::create();
         m->setPosition({ sz.width / 2, sz.height / 2 });
@@ -186,8 +188,10 @@ protected:
         cfg.unl = m_unl && m_unl->isToggled();
         int w = std::atoi(m_w->getString().c_str());
         int f = std::atoi(m_f->getString().c_str());
+        float s = std::atof(m_s->getString().c_str());
         cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96);
         cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
+        cfg.spd = (s > 0.05f) ? s : 1.0f;
 
         utils::file::FilePickOptions opts;
         this->onClose(nullptr);
