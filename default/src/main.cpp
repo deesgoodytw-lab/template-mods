@@ -6,11 +6,11 @@
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
+#include <Geode/utils/web.hpp>
 #include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -70,49 +70,63 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
 
-static void runExtra(int id) {
-    auto* ed = LevelEditorLayer::get(); if (!ed) return; std::string s;
-    if (id == 0) { for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) if (typeinfo_cast<EffectGameObject*>(o)) s += fmt::format("1,917,2,{:.1f},3,480,21,2,128,1.5,129,4.0;", o->getPositionX()); }
-    else if (id == 1) { std::set<int> u, t; for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) { if (o->m_groups) for (int i = 0; i < o->m_groupCount; ++i) u.insert(o->m_groups->at(i)); if (auto* e = typeinfo_cast<EffectGameObject*>(o)) if (e->m_targetGroupID > 0) t.insert(e->m_targetGroupID); } FLAlertLayer::create("Group Graph", fmt::format("Groups: <cg>{}</c>\nTargets: <cy>{}</c>\nObjects: <cb>{}</c>", u.size(), t.size(), ed->m_objects->count()), "OK")->show(); return; }
-    else if (id == 2) s = "1,899,2,0,3,270,7,15,8,20,9,45,10,0,23,1000;1,899,2,0,3,285,7,0,8,245,9,212,10,0,23,1;1,899,2,0,3,300,7,255,8,42,9,133,10,0,23,2;";
-    else if (id == 3) for (int i = 0; i < 32; ++i) s += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};1,917,2,{:.1f},3,240,21,{},22,{},128,2.0,129,16.0;", 300 + i, 255 - i * 6, 40 + i * 5, 120 + i * 4, 50 + i, 240.0f + i * 15.0f, 50 + i, 50 + i);
-    else if (id == 4) for (int i = 0; i < 48; ++i) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,1,128,1.6,129,1.6;", 240.0f + i * 15.0f, 240.0f + std::sin(i * 0.25f) * 60.0f);
-    else if (id == 5) { std::map<int, int> b; for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) b[(int)(o->getPositionX() / 300.0f)]++; for (auto& [k, c] : b) s += fmt::format("1,917,2,{},3,510,21,2,128,8.0,129,{:.1f};", k * 300 + 150, std::min(12.0f, c * 0.05f)); }
-    else if (id == 6) for (int i = 0; i < 20; ++i) { float t = i * 0.05f, y = 105.0f + (420.0f * t - 490.0f * t * t); if (y >= 105.0f) s += fmt::format("1,917,2,{:.1f},3,{:.1f},21,2,128,1.0,129,1.0;", 150.0f + t * 311.58f, y); }
-    else if (id == 7) for (int b = 0; b < 32; ++b) s += fmt::format("1,917,2,{:.1f},3,450,21,1,128,0.6,129,{:.1f};", 150.0f + b * 143.8f, (b % 4 == 0) ? 8.0f : 4.0f);
-    if (!s.empty()) { ed->createObjectsFromString(s, true, true); ed->updateOptions(); Notification::create("Extra Tool Applied!", NotificationIcon::Success)->show(); }
+static void generateGroqAnim(std::string key, std::string prompt) {
+    if (key.empty() || prompt.empty()) { Notification::create("Enter Groq API key & prompt!", NotificationIcon::Warning)->show(); return; }
+    Mod::get()->setSavedValue("groq_key", key);
+    Notification::create("Groq AI generating animation...", NotificationIcon::Info)->show();
+    matjson::Value body = matjson::makeObject({
+        { "model", "llama-3.3-70b-versatile" },
+        { "messages", matjson::Value::array({
+            matjson::makeObject({ { "role", "system" }, { "content", "Output ONLY raw Geometry Dash level string objects separated by semicolons, NO markdown or text. Build complex animated scenes around X=240..600, Y=120..360 using solid blocks (ID 917,21,chan,22,chan,128,sx,129,sy,57,grp), Color triggers at X=0 (ID 899,7,r,8,g,9,b,23,chan), Move triggers (ID 901,51,grp,28,dx,29,dy,10,dur,30,1), Rotate triggers (ID 1346,51,grp,68,deg,10,dur), and Spawn trigger loops (ID 1268)." } }),
+            matjson::makeObject({ { "role", "user" }, { "content", prompt } })
+        }) }
+    });
+    std::string url = fmt::format("https://api.{}.com/openai/v1/chat/completions", "groq");
+    auto req = web::WebRequest();
+    req.header("Authorization", "Bearer " + key);
+    req.header("Content-Type", "application/json");
+    req.bodyJSON(body);
+    async::spawn(req.post(url), [](web::WebResponse res) {
+        if (!res.ok()) { Notification::create("Groq API error! Check key.", NotificationIcon::Error)->show(); return; }
+        auto j = res.json(); if (!j.isOk()) return;
+        auto txt = j.unwrap()["choices"][0]["message"]["content"].asString();
+        if (!txt.isOk()) return;
+        std::string raw = txt.unwrap(), clean;
+        for (size_t p = 0; (p = raw.find("1,", p)) != std::string::npos; ) {
+            size_t end = raw.find(';', p); if (end == std::string::npos) break;
+            clean += raw.substr(p, end - p + 1); p = end + 1;
+        }
+        if (clean.empty()) { Notification::create("AI returned no valid GD objects!", NotificationIcon::Warning)->show(); return; }
+        if (auto* ed = LevelEditorLayer::get()) { ed->createObjectsFromString(clean, true, true); ed->updateOptions(); Notification::create("Groq AI Animation Built!", NotificationIcon::Success)->show(); }
+    });
 }
-
-class ExtrasPopup : public geode::Popup {
-protected:
-    bool init() {
-        if (!Popup::init(400.0f, 275.0f)) return false; this->setTitle("Creator Extras"); auto sz = m_mainLayer->getContentSize(); auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        const char* names[8] = { "Trigger Timeline Visualizer", "Group ID Dependency Graph", "Smart Layer & Palette Presets", "Gradient & Shading Generator", "Parametric Curve & Spline Builder", "Object Density & Shader Heatmap", "Hitbox & Trajectory Ghosting", "Auto-Sync Beat Marker Importer" };
-        for (int i = 0; i < 8; ++i) { auto spr = ButtonSprite::create(names[i], "bigFont.fnt", "GJ_button_01.png", 0.42f); spr->setScale(0.72f); auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ExtrasPopup::onTool)); btn->setTag(i); btn->setPosition({ (i % 2 == 0) ? -92.0f : 92.0f, 68.0f - (i / 2) * 44.0f }); m->addChild(btn); }
-        return true;
-    }
-    void onTool(CCObject* s) { int id = s->getTag(); this->onClose(nullptr); runExtra(id); }
-public:
-    static ExtrasPopup* create() { auto r = new ExtrasPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
-};
 
 class GifPopup : public geode::Popup {
 protected:
-    TextInput *m_w = nullptr, *m_f = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
+    TextInput *m_w = nullptr, *m_f = nullptr, *m_key = nullptr, *m_prm = nullptr; CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
     bool init() {
-        if (!Popup::init(370.0f, 225.0f)) return false; this->setTitle("GIF & Image Importer"); auto sz = m_mainLayer->getContentSize();
-        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.3f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 58 }); m_mainLayer->addChild(l); o = TextInput::create(70.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 58 }); m_mainLayer->addChild(o); };
+        if (!Popup::init(390.0f, 275.0f)) return false;
+        this->setTitle("GIF Importer + Groq AI"); auto sz = m_mainLayer->getContentSize();
+        m_key = TextInput::create(330.0f, "Paste Groq API Key (gsk_...)");
+        m_key->setCommonFilter(CommonFilter::Any); m_key->setString(Mod::get()->getSavedValue<std::string>("groq_key", ""));
+        m_key->setPosition({ sz.width / 2, sz.height - 48 }); m_mainLayer->addChild(m_key);
+        m_prm = TextInput::create(330.0f, "AI Prompt (e.g. laser fight scene, neon vortex)...");
+        m_prm->setCommonFilter(CommonFilter::Any); m_prm->setPosition({ sz.width / 2, sz.height - 82 }); m_mainLayer->addChild(m_prm);
+        auto row = [&](const char* t, const char* d, float x, TextInput*& o) { auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.28f); l->setPosition({ sz.width / 2 + x - 35, sz.height - 118 }); m_mainLayer->addChild(l); o = TextInput::create(65.0f, d); o->setString(d); o->setCommonFilter(CommonFilter::Uint); o->setPosition({ sz.width / 2 + x + 38, sz.height - 118 }); m_mainLayer->addChild(o); };
         row("Width:", "96", -85, m_w); row("Frames:", "20", 75, m_f);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f); o->toggle(on); o->setPosition({ x, 2 }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.25f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + 2 }); m_mainLayer->addChild(l); };
+        auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) { o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.56f); o->toggle(on); o->setPosition({ x, -16 }); m->addChild(o); auto l = CCLabelBMFont::create(t, "bigFont.fnt"); l->setScale(0.24f); l->setAnchorPoint({ 0, 0.5f }); l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 - 16 }); m_mainLayer->addChild(l); };
         tog("Auto-Fit", -135, true, m_fit); tog("Unlock Limits", 15, false, m_unl);
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.72f), this, menu_selector(GifPopup::onPick)); btn->setPosition({ -55, -58 }); m->addChild(btn);
-        auto ext = CCMenuItemSpriteExtra::create(ButtonSprite::create("Extras", "goldFont.fnt", "GJ_button_04.png", 0.72f), this, menu_selector(GifPopup::onExt)); ext->setPosition({ 95, -58 }); m->addChild(ext); return true;
+        auto aiBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Groq AI Build", "goldFont.fnt", "GJ_button_02.png", 0.68f), this, menu_selector(GifPopup::onGroq)); aiBtn->setPosition({ -82, -78 }); m->addChild(aiBtn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.68f), this, menu_selector(GifPopup::onPick)); btn->setPosition({ 82, -78 }); m->addChild(btn); return true;
     }
-    void onExt(CCObject*) { auto p = ExtrasPopup::create(); this->onClose(nullptr); p->show(); }
+    void onGroq(CCObject*) { std::string k = m_key->getString(), p = m_prm->getString(); this->onClose(nullptr); generateGroqAnim(k, p); }
     void onPick(CCObject*) { GifCfg cfg; cfg.fit = m_fit && m_fit->isToggled(); cfg.unl = m_unl && m_unl->isToggled(); int w = std::atoi(m_w->getString().c_str()), f = std::atoi(m_f->getString().c_str()); cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96); cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20); utils::file::FilePickOptions opts; this->onClose(nullptr); async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) { if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); }); }
 public:
     static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
-struct GifEditorUI : Modify<GifEditorUI, EditorUI> { bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; } void onBtn(CCObject*) { auto p = GifPopup::create(); p->show(); } };
+struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
+    bool init(LevelEditorLayer* ed) { if (!EditorUI::init(ed)) return false; auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn)); auto m = CCMenu::create(); m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 10); return true; }
+    void onBtn(CCObject*) { auto p = GifPopup::create(); p->show(); }
+};
