@@ -179,7 +179,7 @@ static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
     return res;
 }
-class ColorSelectPopup : public geode::Popup {
+class GifColorSelectPopup : public geode::Popup {
 protected:
     asp::fs::Path m_path;
     GifCfg m_cfg;
@@ -202,7 +202,7 @@ protected:
             auto sq = CCLayerColor::create({ col.r, col.g, col.b, 255 }, 38.0f, 38.0f);
             sq->ignoreAnchorPointForPosition(false);
             sq->setAnchorPoint({ 0.5f, 0.5f });
-            auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(ColorSelectPopup::onToggleColor));
+            auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(GifColorSelectPopup::onToggleColor));
             btn->setTag((int)i);
             float gx = -125.0f + (i % 6) * 50.0f;
             float gy = 38.0f - (i / 6) * 52.0f;
@@ -218,7 +218,7 @@ protected:
 
         auto buildBtn = CCMenuItemSpriteExtra::create(
             ButtonSprite::create("Build Color-Solid GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f),
-            this, menu_selector(ColorSelectPopup::onBuild)
+            this, menu_selector(GifColorSelectPopup::onBuild)
         );
         buildBtn->setPosition({ 0, -82 });
         m->addChild(buildBtn);
@@ -247,8 +247,8 @@ protected:
     }
 
 public:
-    static ColorSelectPopup* create(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
-        auto r = new ColorSelectPopup();
+    static GifColorSelectPopup* create(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
+        auto r = new GifColorSelectPopup();
         if (r && r->init(path, cfg, std::move(colors))) { r->autorelease(); return r; }
         CC_SAFE_DELETE(r);
         return nullptr;
@@ -420,7 +420,7 @@ protected:
                 if (cols.empty()) {
                     if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
                 } else {
-                    ColorSelectPopup::create(opt.value(), cfg, cols)->show();
+                    GifColorSelectPopup::create(opt.value(), cfg, cols)->show();
                 }
             }
         });
