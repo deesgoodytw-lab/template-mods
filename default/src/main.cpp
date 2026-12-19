@@ -3,7 +3,6 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/CCHttpClient.hpp>
 #include <Geode/modify/EditorUI.hpp>
-#include <Geode/modify/PlayLayer.hpp>
 #include <Geode/ui/Popup.hpp>
 #include <Geode/ui/TextInput.hpp>
 #include <Geode/utils/async.hpp>
@@ -12,20 +11,31 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 using namespace geode::prelude;
 
-struct GifCfg { int w = 96, f = 20; float spd = 1.0f; bool unl = false, fit = true; };
+struct GifCfg {
+    int w = 96, f = 20;
+    float spd = 1.0f;
+    bool unl = false, fit = true, solidAll = false;
+    std::set<int> solidKeys;
+};
+
+static int quantKey(unsigned char r, unsigned char g, unsigned char b) {
+    int qr = (r / 12) * 12, qg = (g / 12) * 12, qb = (b / 12) * 12;
+    return (qr << 16) | (qg << 8) | qb;
+}
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) {
     return std::abs((int)a[0] - b[0]) <= 14 && std::abs((int)a[1] - b[1]) <= 14 && std::abs((int)a[2] - b[2]) <= 14;
 }
 
 static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nc, std::string& ts) {
-    int qr = (r / 12) * 12, qg = (g / 12) * 12, qb = (b / 12) * 12;
-    int k = (qr << 16) | (qg << 8) | qb;
+    int k = quantKey(r, g, b);
+    int qr = (k >> 16) & 255, qg = (k >> 8) & 255, qb = k & 255;
     auto it = pal.find(k);
     if (it != pal.end()) return it->second;
     if (nc <= 990) {
@@ -44,6 +54,17 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     return bestCh;
 }
 
+static bool isKeySolid(int k, const GifCfg& cfg) {
+    if (cfg.solidAll) return true;
+    if (cfg.solidKeys.empty()) return false;
+    if (cfg.solidKeys.count(k)) return true;
+    int r = (k >> 16) & 255, g = (k >> 8) & 255, b = k & 255;
+    for (int sk : cfg.solidKeys) {
+        int sr = (sk >> 16) & 255, sg = (sk >> 8) & 255, sb = sk & 255;
+        if (std::abs(r - sr) <= 24 && std::abs(g - sg) <= 24 && std::abs(b - sb) <= 24) return true;
+    }
+    return false;
+}
 static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const GifCfg& cfg) {
     if (!ed) return;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
@@ -68,7 +89,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     size_t stride = (size_t)w * h * 4;
     int nc = 10;
     std::map<int, int> pal;
-    std::string lvl;
+    std::string lvl = "1,1007,2,0,3,240,51,996,10,0;";
     std::vector<unsigned char> row(outW * 4);
 
     for (int i = 0; i < totF; ++i) {
@@ -98,16 +119,17 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1;
                 while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                int ch = getChan(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nc, lvl);
-                lvl += fmt::format(
-                    "1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};",
-                    210.0f + (x + (run - 1) * 0.5f) * st,
-                    135.0f + (outH - 1 - y) * st,
-                    ch, ch,
-                    s9 * run * 1.03f,
-                    s9 * 1.04f,
-                    (totF > 1) ? fmt::format(",57,{}", fg) : ""
-                );
+                unsigned char r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2];
+                int ch = getChan(r, g, b, pal, nc, lvl);
+                float bx = 210.0f + (x + (run - 1) * 0.5f) * st;
+                float by = 135.0f + (outH - 1 - y) * st;
+                std::string grpStr = (totF > 1) ? fmt::format(",57,{}", fg) : "";
+                lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", bx, by, ch, ch, s9 * run * 1.03f, s9 * 1.04f, grpStr);
+
+                if (isKeySolid(quantKey(r, g, b), cfg)) {
+                    std::string hitGrp = (totF > 1) ? fmt::format(",57,{}.996", fg) : ",57,996";
+                    lvl += fmt::format("1,1,2,{:.2f},3,{:.2f},128,{:.3f},129,{:.3f}{};", bx, by, bs * run, bs, hitGrp);
+                }
                 x += run;
             }
         }
@@ -131,73 +153,105 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     ed->updateOptions();
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
-static void placeModePortal(LevelEditorLayer* ed) {
-    if (!ed) return;
-    float px = 300.0f, py = 165.0f;
-    if (ed->m_objectLayer) {
-        auto win = CCDirector::sharedDirector()->getWinSize();
-        auto center = ed->m_objectLayer->convertToNodeSpace({ win.width * 0.5f, win.height * 0.5f });
-        px = std::max(120.0f, std::round(center.x / 30.0f) * 30.0f + 15.0f);
-        py = std::max(135.0f, std::round(center.y / 30.0f) * 30.0f + 15.0f);
+
+static std::vector<int> extractTopColors(const asp::fs::Path& path) {
+    std::vector<int> res;
+    std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
+    if (!f.is_open()) return res;
+    std::vector<unsigned char> buf(f.tellg());
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return res;
+    int w = 0, h = 0, c = 0;
+    unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4);
+    if (!data || w <= 0 || h <= 0) return res;
+
+    std::map<int, int> counts;
+    int step = std::max(1, (w * h) / 4000);
+    for (int i = 0; i < w * h; i += step) {
+        if (data[i * 4 + 3] < 100) continue;
+        int qr = (data[i * 4] / 24) * 24, qg = (data[i * 4 + 1] / 24) * 24, qb = (data[i * 4 + 2] / 24) * 24;
+        counts[(qr << 16) | (qg << 8) | qb]++;
     }
-    std::string pStr = fmt::format(
-        "1,899,2,0,3,345,7,0,8,245,9,255,10,0,23,995;"
-        "1,1268,2,{:.1f},3,{:.1f},51,995,63,0,87,1;"
-        "1,1708,2,{:.1f},3,{:.1f},21,995,22,995,32,1.35,57,995;"
-        "1,1707,2,{:.1f},3,{:.1f},21,995,22,995,32,1.15,57,995;",
-        px, py, px, py, px, py
-    );
-    ed->createObjectsFromString(pStr, true, true);
-    ed->updateOptions();
-    Notification::create("Placed Platformer <-> Classic Portal!", NotificationIcon::Success)->show();
+    stbi_image_free(data);
+
+    std::vector<std::pair<int, int>> sorted(counts.begin(), counts.end());
+    std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.second > b.second; });
+    for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
+    return res;
 }
+class ColorSelectPopup : public geode::Popup {
+protected:
+    asp::fs::Path m_path;
+    GifCfg m_cfg;
+    std::vector<int> m_colors;
+    std::set<int> m_selected;
 
-struct ModePortalHook : Modify<ModePortalHook, PlayLayer> {
-    struct Fields {
-        std::vector<CCPoint> portals;
-        bool insidePortal = false;
-    };
+    bool init(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
+        if (!Popup::init(380.0f, 240.0f)) return false;
+        m_path = path; m_cfg = cfg; m_colors = colors;
+        this->setTitle("Tap Colors That Can Be Touched");
+        auto sz = m_mainLayer->getContentSize();
 
-    bool init(GJGameLevel* lvl, bool dontCreateObjects) {
-        if (!PlayLayer::init(lvl, dontCreateObjects)) return false;
-        m_fields->portals.clear();
-        m_fields->insidePortal = false;
-        if (m_objects) {
-            for (auto* obj : CCArrayExt<GameObject*>(m_objects)) {
-                if (auto* eff = typeinfo_cast<EffectGameObject*>(obj)) {
-                    if (eff->m_objectID == 1268 && eff->m_targetGroupID == 995) {
-                        m_fields->portals.push_back(eff->getPosition());
-                    }
-                }
-            }
+        auto m = CCMenu::create();
+        m->setPosition({ sz.width / 2, sz.height / 2 });
+        m_mainLayer->addChild(m);
+
+        for (size_t i = 0; i < m_colors.size(); ++i) {
+            int k = m_colors[i];
+            ccColor3B col = { (GLubyte)((k >> 16) & 255), (GLubyte)((k >> 8) & 255), (GLubyte)(k & 255) };
+            auto sq = CCLayerColor::create({ col.r, col.g, col.b, 255 }, 38.0f, 38.0f);
+            sq->ignoreAnchorPointForPosition(false);
+            sq->setAnchorPoint({ 0.5f, 0.5f });
+            auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(ColorSelectPopup::onToggleColor));
+            btn->setTag((int)i);
+            float gx = -125.0f + (i % 6) * 50.0f;
+            float gy = 38.0f - (i / 6) * 52.0f;
+            btn->setPosition({ gx, gy });
+            m->addChild(btn);
+
+            auto tag = CCLabelBMFont::create("PASS", "bigFont.fnt");
+            tag->setScale(0.22f);
+            tag->setPosition({ 19.0f, 19.0f });
+            tag->setTag(500);
+            sq->addChild(tag);
         }
+
+        auto buildBtn = CCMenuItemSpriteExtra::create(
+            ButtonSprite::create("Build Color-Solid GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f),
+            this, menu_selector(ColorSelectPopup::onBuild)
+        );
+        buildBtn->setPosition({ 0, -82 });
+        m->addChild(buildBtn);
         return true;
     }
 
-    void postUpdate(float dt) {
-        PlayLayer::postUpdate(dt);
-        if (m_fields->portals.empty() || !m_player1) return;
-        auto pPos = m_player1->getPosition();
-        bool touchingAny = false;
-        for (auto const& pt : m_fields->portals) {
-            if (std::abs(pPos.x - pt.x) < 28.0f && std::abs(pPos.y - pt.y) < 52.0f) {
-                touchingAny = true;
-                if (!m_fields->insidePortal) {
-                    m_fields->insidePortal = true;
-                    bool nextPlat = !m_isPlatformer;
-                    m_isPlatformer = nextPlat;
-                    m_player1->m_isPlatformer = nextPlat;
-                    m_player1->togglePlatformerMode(nextPlat);
-                    if (m_player2) {
-                        m_player2->m_isPlatformer = nextPlat;
-                        m_player2->togglePlatformerMode(nextPlat);
-                    }
-                    if (m_uiLayer) m_uiLayer->togglePlatformerMode(nextPlat);
-                }
-                break;
-            }
+    void onToggleColor(CCObject* sender) {
+        auto* btn = static_cast<CCMenuItemSpriteExtra*>(sender);
+        int idx = btn->getTag();
+        if (idx < 0 || idx >= (int)m_colors.size()) return;
+        int k = m_colors[idx];
+        bool nowSolid = !m_selected.count(k);
+        if (nowSolid) m_selected.insert(k); else m_selected.erase(k);
+        if (auto* lbl = static_cast<CCLabelBMFont*>(btn->getNormalImage()->getChildByTag(500))) {
+            lbl->setString(nowSolid ? "SOLID" : "PASS");
+            lbl->setColor(nowSolid ? ccColor3B{ 120, 255, 120 } : ccColor3B{ 255, 255, 255 });
         }
-        if (!touchingAny) m_fields->insidePortal = false;
+    }
+
+    void onBuild(CCObject*) {
+        m_cfg.solidAll = false;
+        m_cfg.solidKeys = m_selected;
+        auto p = m_path; auto c = m_cfg;
+        this->onClose(nullptr);
+        if (auto* ed = LevelEditorLayer::get()) importGif(ed, p, c);
+    }
+
+public:
+    static ColorSelectPopup* create(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
+        auto r = new ColorSelectPopup();
+        if (r && r->init(path, cfg, std::move(colors))) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r);
+        return nullptr;
     }
 };
 
@@ -276,14 +330,15 @@ protected:
 public:
     static ToolsPopup* create() { auto r = new ToolsPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
+
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr;
-    CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr;
+    CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_sol = nullptr;
 
     bool init() {
-        if (!Popup::init(415.0f, 245.0f)) return false;
-        this->setTitle("GIF Importer & Mode Portal");
+        if (!Popup::init(420.0f, 250.0f)) return false;
+        this->setTitle("GIF Importer & Collision Picker");
         auto sz = m_mainLayer->getContentSize();
 
         auto row = [&](const char* t, const char* d, float x, CommonFilter flt, TextInput*& o) {
@@ -306,77 +361,37 @@ protected:
         m_mainLayer->addChild(m);
 
         auto tog = [&](const char* t, float x, bool on, CCMenuItemToggler*& o) {
-            o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.58f);
+            o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.52f);
             o->toggle(on);
-            o->setPosition({ x, 8 });
+            o->setPosition({ x, 10 });
             m->addChild(o);
             auto l = CCLabelBMFont::create(t, "bigFont.fnt");
-            l->setScale(0.25f);
+            l->setScale(0.22f);
             l->setAnchorPoint({ 0, 0.5f });
-            l->setPosition({ sz.width / 2 + x + 16, sz.height / 2 + 8 });
+            l->setPosition({ sz.width / 2 + x + 14, sz.height / 2 + 10 });
             m_mainLayer->addChild(l);
         };
-        tog("Auto-Fit", -135, true, m_fit);
-        tog("Unlock Limits", 15, false, m_unl);
+        tog("Auto-Fit", -180, true, m_fit);
+        tog("Unlock", -55, false, m_unl);
+        tog("All Solid", 65, false, m_sol);
 
-        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.62f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ -88, -42 }); m->addChild(btn);
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.58f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ -92, -40 }); m->addChild(btn);
 
-        auto portalBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Mode Portal", "goldFont.fnt", "GJ_button_02.png", 0.62f), this, menu_selector(GifPopup::onPortal));
-        portalBtn->setPosition({ 94, -42 }); m->addChild(portalBtn);
+        auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GIF by Color", "goldFont.fnt", "GJ_button_02.png", 0.58f), this, menu_selector(GifPopup::onPickColor));
+        colBtn->setPosition({ 94, -40 }); m->addChild(colBtn);
 
-        auto trBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GDPS / Share", "goldFont.fnt", "GJ_button_04.png", 0.55f), this, menu_selector(GifPopup::onTools));
+        auto trBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GDPS / Share", "goldFont.fnt", "GJ_button_04.png", 0.52f), this, menu_selector(GifPopup::onTools));
         trBtn->setPosition({ 0, -90 }); m->addChild(trBtn);
         return true;
     }
-    void onPortal(CCObject*) { this->onClose(nullptr); placeModePortal(LevelEditorLayer::get()); }
-    void onTools(CCObject*) { this->onClose(nullptr); ToolsPopup::create()->show(); }
-    void onPick(CCObject*) {
+
+    GifCfg readCfg() {
         GifCfg cfg;
         cfg.fit = m_fit && m_fit->isToggled();
         cfg.unl = m_unl && m_unl->isToggled();
+        cfg.solidAll = m_sol && m_sol->isToggled();
         int w = std::atoi(m_w->getString().c_str());
         int f = std::atoi(m_f->getString().c_str());
         float s = std::atof(m_s->getString().c_str());
         cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96);
-        cfg.f = cfg.unl ? (f >= 1 ? f : 100) : (f >= 1 && f <= 30 ? f : 20);
-        cfg.spd = (s > 0.05f) ? s : 1.0f;
-
-        utils::file::FilePickOptions opts;
-        this->onClose(nullptr);
-        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, opts), [cfg](auto res) {
-            if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
-        });
-    }
-public:
-    static GifPopup* create() { auto r = new GifPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
-};
-
-struct ServerHook : Modify<ServerHook, CCHttpClient> {
-    void send(CCHttpRequest* req) {
-        std::string custom = Mod::get()->getSavedValue<std::string>("gdps_url", "");
-        if (!custom.empty() && req) {
-            std::string url = req->getUrl();
-            std::string needle = std::string("boomlings.") + "com/database";
-            size_t pos = url.find(needle);
-            if (pos != std::string::npos) {
-                std::string tail = url.substr(pos + needle.size());
-                req->setUrl((custom + tail).c_str());
-            }
-        }
-        CCHttpClient::send(req);
-    }
-};
-
-struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
-    bool init(LevelEditorLayer* ed) {
-        if (!EditorUI::init(ed)) return false;
-        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
-        auto m = CCMenu::create();
-        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
-        m->addChild(btn);
-        this->addChild(m, 10);
-        return true;
-    }
-    void onBtn(CCObject*) { GifPopup::create()->show(); }
-};
