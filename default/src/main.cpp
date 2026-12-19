@@ -16,11 +16,11 @@
 
 using namespace geode::prelude;
 
-struct GifCfg { int width = 96, frames = 20; float delay = 0.08f; bool unlock = false, autoFit = true; };
+struct GifCfg { int w = 96, f = 20; float d = 0.08f; bool unl = false, fit = true; };
 
 static bool sameCol(const unsigned char* a, const unsigned char* b) { return std::abs((int)a[0] - b[0]) <= 16 && std::abs((int)a[1] - b[1]) <= 16 && std::abs((int)a[2] - b[2]) <= 16; }
 
-static int getRGBChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nc, std::string& ts) {
+static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<int, int>& pal, int& nc, std::string& ts) {
     int qr = (r / 8) * 8, qg = (g / 8) * 8, qb = (b / 8) * 8, k = (qr << 16) | (qg << 8) | qb;
     auto it = pal.find(k); if (it != pal.end()) return it->second;
     int ch = (nc <= 950) ? nc++ : 10; pal[k] = ch;
@@ -38,9 +38,9 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) return;
 
-    int outW = cfg.autoFit ? (cfg.unlock ? 150 : 96) : std::clamp(cfg.width, 8, cfg.unlock ? 400 : 140);
+    int outW = cfg.fit ? (cfg.unl ? 150 : 96) : std::clamp(cfg.w, 8, cfg.unl ? 400 : 140);
     int outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
-    int totF = cfg.unlock ? n : std::min(n, std::clamp(cfg.frames, 1, 30));
+    int totF = cfg.unl ? n : std::min(n, std::clamp(cfg.f, 1, 30));
     float bs = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), st = 29.5f * bs, s9 = bs * 4.0f;
     size_t stride = (size_t)w * h * 4; int nc = 10; std::map<int, int> pal; std::string lvl; std::vector<unsigned char> row(outW * 4);
 
@@ -57,7 +57,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
                 int run = 1; while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
-                int ch = getRGBChan(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nc, lvl);
+                int ch = getChan(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], pal, nc, lvl);
                 lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", 210.0f + (x + (run - 1) * 0.5f) * st, 135.0f + (outH - 1 - y) * st, ch, ch, s9 * run * 1.03f, s9 * 1.04f, (totF > 1) ? fmt::format(",57,{}", fg) : "");
                 x += run;
             }
@@ -65,7 +65,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
         if (totF > 1) {
             int sg = 300 + i, pf = 100 + (i == 0 ? totF - 1 : i - 1), ns = 300 + ((i + 1) % totF); float cx = 120.0f + i * 20.0f;
             if (i > 0) lvl += fmt::format("1,1049,2,30,3,{},51,{},56,0;", 300 + i * 12, fg);
-            lvl += fmt::format("1,1049,2,{:.1f},3,360,51,{},56,1,57,{},62,1,87,1;1,1049,2,{:.1f},3,390,51,{},56,0,57,{},62,1,87,1;1,1268,2,{:.1f},3,420,51,{},63,{:.3f},57,{},62,1,87,1;", cx, fg, sg, cx, pf, sg, cx, ns, cfg.delay, sg);
+            lvl += fmt::format("1,1049,2,{:.1f},3,360,51,{},56,1,57,{},62,1,87,1;1,1049,2,{:.1f},3,390,51,{},56,0,57,{},62,1,87,1;1,1268,2,{:.1f},3,420,51,{},63,{:.3f},57,{},62,1,87,1;", cx, fg, sg, cx, pf, sg, cx, ns, cfg.d, sg);
         }
     }
     if (totF > 1) lvl += "1,1268,2,60,3,360,51,300,63,0;";
@@ -74,7 +74,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     Notification::create(fmt::format("Built {}x{} ({} frames)!", outW, outH, totF), NotificationIcon::Success)->show();
 }
 
-static void runExtraTool(int id) {
+static void runExtra(int id) {
     auto* ed = LevelEditorLayer::get(); if (!ed) return; std::string s;
     if (id == 0) { for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) if (typeinfo_cast<EffectGameObject*>(o)) s += fmt::format("1,917,2,{:.1f},3,480,21,2,128,1.5,129,4.0;", o->getPositionX()); }
     else if (id == 1) { std::set<int> u, t; for (auto* o : CCArrayExt<GameObject*>(ed->m_objects)) { if (o->m_groups) for (int i = 0; i < o->m_groupCount; ++i) u.insert(o->m_groups->at(i)); if (auto* e = typeinfo_cast<EffectGameObject*>(o)) if (e->m_targetGroupID > 0) t.insert(e->m_targetGroupID); } FLAlertLayer::create("Group Graph", fmt::format("Groups: <cg>{}</c>\nTargets: <cy>{}</c>\nObjects: <cb>{}</c>", u.size(), t.size(), ed->m_objects->count()), "OK")->show(); return; }
@@ -96,7 +96,7 @@ protected:
         for (int i = 0; i < 8; ++i) { auto spr = ButtonSprite::create(names[i], "bigFont.fnt", "GJ_button_01.png", 0.42f); spr->setScale(0.72f); auto btn = CCMenuItemSpriteExtra::create(spr, this, menu_selector(ExtrasPopup::onTool)); btn->setTag(i); btn->setPosition({ (i % 2 == 0) ? -92.0f : 92.0f, 68.0f - (i / 2) * 44.0f }); m->addChild(btn); }
         return true;
     }
-    void onTool(CCObject* s) { int id = s->getTag(); this->onClose(nullptr); runExtraTool(id); }
+    void onTool(CCObject* s) { int id = s->getTag(); this->onClose(nullptr); runExtra(id); }
 public:
     static ExtrasPopup* create() { auto r = new ExtrasPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
