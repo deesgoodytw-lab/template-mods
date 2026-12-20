@@ -48,12 +48,8 @@ struct AnimAsset {
     unsigned int lastTickFrame = 0;
 
     void clear() {
-        for (auto& sf : frames) {
-            if (sf.tex) sf.tex->release();
-        }
-        frames.clear();
-        idx = 0;
-        timer = 0.0f;
+        for (auto& sf : frames) if (sf.tex) sf.tex->release();
+        frames.clear(); idx = 0; timer = 0.0f;
     }
 
     void tick(float dt) {
@@ -61,7 +57,6 @@ struct AnimAsset {
         unsigned int curFrame = CCDirector::sharedDirector()->getTotalFrames();
         if (curFrame == lastTickFrame) return;
         lastTickFrame = curFrame;
-
         timer += std::min(dt, 0.1f);
         float curDelay = frames[idx % frames.size()].delay;
         if (timer >= curDelay) {
@@ -105,9 +100,7 @@ static int iconTypeToModeIndex(IconType t) {
 
 static std::string getCustomServerUrl() {
     std::string url = Mod::get()->getSavedValue<std::string>("gdps_url", "");
-    while (!url.empty() && (url.back() == ' ' || url.back() == '/')) {
-        url.pop_back();
-    }
+    while (!url.empty() && (url.back() == ' ' || url.back() == '/')) url.pop_back();
     return url;
 }
 
@@ -127,9 +120,7 @@ static float getSkinScale() {
 
 static bool isSafeCurrencyKey(const std::string& k) {
     if (k == "4" || k == "5" || k == "6" || k == "8" ||
-        k == "12" || k == "28" || k == "29" || k == "40") {
-        return false;
-    }
+        k == "12" || k == "28" || k == "29" || k == "40") return false;
     return (
         k == "1" || k == "2" || k == "13" || k == "14" || k == "21" ||
         k == "16" || k == "17" || k == "18" || k == "19" || k == "20" ||
@@ -146,10 +137,7 @@ static bool decodeGifIntoAsset(const asp::fs::Path& path, AnimAsset& target) {
     int* dly = nullptr;
     int w = 0, h = 0, n = 0, c = 0;
     unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &dly, &w, &h, &n, &c, 4);
-    if (!data) {
-        data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4);
-        n = 1;
-    }
+    if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) return false;
 
     target.clear();
@@ -160,9 +148,7 @@ static bool decodeGifIntoAsset(const asp::fs::Path& path, AnimAsset& target) {
             tex->setAntiAliasTexParameters();
             float rawSec = (dly && dly[i] > 0) ? ((dly[i] > 15) ? (dly[i] / 1000.0f) : (dly[i] / 100.0f)) : 0.12f;
             target.frames.push_back({ tex, std::clamp(rawSec, 0.05f, 2.0f) });
-        } else {
-            delete tex;
-        }
+        } else delete tex;
     }
     if (dly) stbi_image_free(dly);
     stbi_image_free(data);
@@ -174,9 +160,7 @@ static void pickModeSkin(int modeIdx, bool applyAll) {
         if (res.isOk()) if (auto opt = res.unwrap()) {
             if (applyAll) {
                 bool okAny = false;
-                for (int i = 0; i < 8; ++i) {
-                    if (decodeGifIntoAsset(opt.value(), s_modeSkins[i])) okAny = true;
-                }
+                for (int i = 0; i < 8; ++i) if (decodeGifIntoAsset(opt.value(), s_modeSkins[i])) okAny = true;
                 Notification::create(okAny ? "Applied Skin to ALL Modes!" : "Failed to load file.", okAny ? NotificationIcon::Success : NotificationIcon::Error)->show();
             } else {
                 bool ok = decodeGifIntoAsset(opt.value(), s_modeSkins[std::clamp(modeIdx, 0, 7)]);
@@ -211,8 +195,7 @@ static int getChan(unsigned char r, unsigned char g, unsigned char b, std::map<i
     int qr = (k >> 16) & 255, qg = (k >> 8) & 255, qb = k & 255;
     if (pal.count(k)) return pal[k];
     if (nc <= 940) {
-        int ch = nc++;
-        pal[k] = ch;
+        int ch = nc++; pal[k] = ch;
         ts += fmt::format("1,899,2,0,3,{},7,{},8,{},9,{},10,0,23,{};", 300 + (ch % 300), qr, qg, qb, ch);
         return ch;
     }
@@ -229,9 +212,7 @@ static bool isKeySolid(int k, const GifCfg& cfg) {
     if (cfg.solidAll) return true;
     int r = (k >> 16) & 255, g = (k >> 8) & 255, b = k & 255;
     for (int sk : cfg.solidKeys) {
-        if (std::abs(r - ((sk >> 16) & 255)) + std::abs(g - ((sk >> 8) & 255)) + std::abs(b - (sk & 255)) <= 72) {
-            return true;
-        }
+        if (std::abs(r - ((sk >> 16) & 255)) + std::abs(g - ((sk >> 8) & 255)) + std::abs(b - (sk & 255)) <= 72) return true;
     }
     return false;
 }
@@ -247,21 +228,15 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
     int* dly = nullptr;
     int w = 0, h = 0, n = 0, c = 0;
     unsigned char* data = stbi_load_gif_from_memory(buf.data(), (int)buf.size(), &dly, &w, &h, &n, &c, 4);
-    if (!data) {
-        data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4);
-        n = 1;
-    }
+    if (!data) { data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4); n = 1; }
     if (!data || w <= 0 || h <= 0) return;
 
     int outW = cfg.fit ? (cfg.unl ? 150 : 96) : std::clamp(cfg.w, 8, cfg.unl ? 400 : 140);
     int outH = std::max(1, (int)std::round((float)h * ((float)outW / w)));
     int totF = (cfg.unl || cfg.f <= 0) ? n : std::min(n, cfg.f);
-    float bs = std::clamp(22.0f / (float)outW, 0.06f, 0.5f);
-    float st = 29.5f * bs;
-    float s9 = bs * 4.0f;
+    float bs = std::clamp(22.0f / (float)outW, 0.06f, 0.5f), st = 29.5f * bs, s9 = bs * 4.0f;
     size_t stride = (size_t)w * h * 4;
-    int nc = 10;
-    std::map<int, int> pal;
+    int nc = 10; std::map<int, int> pal;
     std::string lvl = "1,1007,2,0,3,240,51,996,10,0;";
     std::vector<unsigned char> row(outW * 4);
     for (int i = 0; i < totF; ++i) {
@@ -278,14 +253,11 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 for (int py = y0; py < y1; ++py) {
                     for (int px = x0; px < x1; ++px) {
                         size_t idx = ((size_t)py * w + px) * 4;
-                        sr += ptr[idx]; sg += ptr[idx + 1]; sb += ptr[idx + 2]; sa += ptr[idx + 3];
-                        ++cnt;
+                        sr += ptr[idx]; sg += ptr[idx + 1]; sb += ptr[idx + 2]; sa += ptr[idx + 3]; ++cnt;
                     }
                 }
-                row[x * 4] = cnt ? sr / cnt : 0;
-                row[x * 4 + 1] = cnt ? sg / cnt : 0;
-                row[x * 4 + 2] = cnt ? sb / cnt : 0;
-                row[x * 4 + 3] = cnt ? sa / cnt : 0;
+                row[x * 4] = cnt ? sr / cnt : 0; row[x * 4 + 1] = cnt ? sg / cnt : 0;
+                row[x * 4 + 2] = cnt ? sb / cnt : 0; row[x * 4 + 3] = cnt ? sa / cnt : 0;
             }
             for (int x = 0; x < outW; ) {
                 if (row[x * 4 + 3] < 100) { ++x; continue; }
@@ -293,8 +265,7 @@ static void importGif(LevelEditorLayer* ed, const asp::fs::Path& path, const Gif
                 while (x + run < outW && row[(x + run) * 4 + 3] >= 100 && sameCol(&row[x * 4], &row[(x + run) * 4])) ++run;
                 unsigned char r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2];
                 int ch = getChan(r, g, b, pal, nc, lvl);
-                float bx = 210.0f + (x + (run - 1) * 0.5f) * st;
-                float by = 135.0f + (outH - 1 - y) * st;
+                float bx = 210.0f + (x + (run - 1) * 0.5f) * st, by = 135.0f + (outH - 1 - y) * st;
                 lvl += fmt::format("1,917,2,{:.2f},3,{:.2f},21,{},22,{},128,{:.3f},129,{:.3f}{};", bx, by, ch, ch, s9 * run * 1.03f, s9 * 1.04f, (totF > 1) ? fmt::format(",57,{}", fg) : "");
                 if (isKeySolid(quantKey(r, g, b), cfg)) {
                     lvl += fmt::format("1,1,2,{:.2f},3,{:.2f},128,{:.3f},129,{:.3f}{};", bx, by, bs * run, bs, (totF > 1) ? fmt::format(",57,{}.996", fg) : ",57,996");
@@ -327,17 +298,11 @@ struct GdpsHttpHook : Modify<GdpsHttpHook, CCHttpClient> {
             std::string host = std::string("boomlings") + ".com";
             std::string wwwHost = std::string("www.") + host;
             std::array<std::string, 4> targets = {
-                "https://" + wwwHost + "/database",
-                "http://" + wwwHost + "/database",
-                "https://" + host + "/database",
-                "http://" + host + "/database"
+                "https://" + wwwHost + "/database", "http://" + wwwHost + "/database",
+                "https://" + host + "/database", "http://" + host + "/database"
             };
             for (const auto& prefix : targets) {
-                if (url.rfind(prefix, 0) == 0) {
-                    url.replace(0, prefix.size(), custom);
-                    req->setUrl(url.c_str());
-                    break;
-                }
+                if (url.rfind(prefix, 0) == 0) { url.replace(0, prefix.size(), custom); req->setUrl(url.c_str()); break; }
             }
         }
         CCHttpClient::send(req);
@@ -357,9 +322,7 @@ static std::vector<BeatPoint> analyzeSongBeats(LevelEditorLayer* ed, int totalBe
         std::ifstream f(CCFileUtils::sharedFileUtils()->fullPathForFilename(audioFile.c_str(), false), std::ios::binary | std::ios::ate);
         if (f.is_open()) {
             size_t cap = std::min<size_t>((size_t)f.tellg(), 10 * 1024 * 1024);
-            raw.resize(cap);
-            f.seekg(0, std::ios::beg);
-            f.read(reinterpret_cast<char*>(raw.data()), cap);
+            raw.resize(cap); f.seekg(0, std::ios::beg); f.read(reinterpret_cast<char*>(raw.data()), cap);
         }
     }
     int count = std::clamp(totalBeatsFallback, 80, 260);
@@ -370,18 +333,13 @@ static std::vector<BeatPoint> analyzeSongBeats(LevelEditorLayer* ed, int totalBe
         for (int i = 0; i < count; ++i) {
             size_t start = i * chunk, end = std::min(raw.size(), start + chunk);
             size_t step = std::max<size_t>(1, (end - start) / 320);
-            double acc = 0.0;
-            int samples = 0;
-            for (size_t j = start + step; j < end; j += step) {
-                acc += std::abs((int)raw[j] - (int)raw[j - step]);
-                ++samples;
-            }
+            double acc = 0.0; int samples = 0;
+            for (size_t j = start + step; j < end; j += step) { acc += std::abs((int)raw[j] - (int)raw[j - step]); ++samples; }
             vals[i] = samples ? (float)(acc / samples) : 0.5f;
             maxV = std::max(maxV, vals[i]);
         }
         for (int i = 0; i < count; ++i) {
-            float norm = vals[i] / maxV;
-            float prev = (i > 0) ? (vals[i - 1] / maxV) : norm;
+            float norm = vals[i] / maxV, prev = (i > 0) ? (vals[i - 1] / maxV) : norm;
             beats.push_back({ i * 0.42f, norm, (norm > 0.65f) && (norm - prev > 0.12f || norm > 0.80f) });
         }
     } else {
@@ -425,9 +383,7 @@ static void generateAutoLevel(LevelEditorLayer* ed, int diffTier) {
         if (b.isDrop || (i % 2 == 0)) {
             const auto& c = b.isDrop ? pal[2] : pal[1];
             lvl += fmt::format("1,1006,2,{:.1f},3,450,7,{},8,{},9,{},45,0.03,46,0.04,47,0.18,51,{};", x, c[0], c[1], c[2], b.isDrop ? 1000 : 11);
-            if (b.isDrop && diffTier >= 4 && (i % 4 == 0)) {
-                lvl += fmt::format("1,1520,2,{:.1f},3,480,75,1.8,84,0.14;", x);
-            }
+            if (b.isDrop && diffTier >= 4 && (i % 4 == 0)) lvl += fmt::format("1,1520,2,{:.1f},3,480,75,1.8,84,0.14;", x);
         }
         if (b.isDrop && i > 8 && (i % 14 == 0)) {
             curMode = (curMode + 1) % ((diffTier <= 2) ? 3 : 5);
@@ -435,27 +391,19 @@ static void generateAutoLevel(LevelEditorLayer* ed, int diffTier) {
             lvl += fmt::format("1,{},2,{:.1f},3,{:.1f};", modePortals[curMode], x - 15.0f, curY + 30.0f);
             if (diffTier >= 5) lvl += fmt::format("1,203,2,{:.1f},3,{:.1f};", x + 15.0f, curY + 60.0f);
         }
-        if (i % 3 == 0) {
-            lvl += fmt::format("1,211,2,{:.1f},3,{:.1f},21,12,22,12,128,1.5,129,2.2;", x, 255.0f + (float)((i % 3) * 30.0f));
-        }
+        if (i % 3 == 0) lvl += fmt::format("1,211,2,{:.1f},3,{:.1f},21,12,22,12,128,1.5,129,2.2;", x, 255.0f + (float)((i % 3) * 30.0f));
         if (curMode == 0 || curMode == 2) {
             int stepChoice = (int)(rng() % 3);
-            if (b.isDrop && diffTier >= 2) {
-                curY = std::clamp(curY + (stepChoice == 0 ? 30.0f : (stepChoice == 1 ? -30.0f : 0.0f)), 45.0f, 165.0f);
-            } else if (i % 4 == 0) {
-                curY = 45.0f;
-            }
+            if (b.isDrop && diffTier >= 2) curY = std::clamp(curY + (stepChoice == 0 ? 30.0f : (stepChoice == 1 ? -30.0f : 0.0f)), 45.0f, 165.0f);
+            else if (i % 4 == 0) curY = 45.0f;
             for (int bxOff = -1; bxOff <= 2; ++bxOff) {
                 float bx = x + bxOff * 30.0f;
                 lvl += fmt::format("1,1,2,{:.1f},3,{:.1f},21,10,22,11;1,211,2,{:.1f},3,{:.1f},21,11,22,12,128,0.78,129,0.78;", bx, curY, bx, curY);
-                for (float py = curY - 30.0f; py >= 15.0f; py -= 30.0f) {
-                    lvl += fmt::format("1,1,2,{:.1f},3,{:.1f},21,10,22,10;", bx, py);
-                }
+                for (float py = curY - 30.0f; py >= 15.0f; py -= 30.0f) lvl += fmt::format("1,1,2,{:.1f},3,{:.1f},21,10,22,10;", bx, py);
             }
             if (b.isDrop || (i % (diffTier >= 5 ? 1 : 2) == 0)) {
-                if (curMode == 2) {
-                    lvl += fmt::format("1,{},2,{:.1f},3,{:.1f};", (diffTier >= 5 && b.isDrop) ? 84 : 36, x + 45.0f, curY + 45.0f);
-                } else if (b.isDrop && diffTier >= 4) {
+                if (curMode == 2) lvl += fmt::format("1,{},2,{:.1f},3,{:.1f};", (diffTier >= 5 && b.isDrop) ? 84 : 36, x + 45.0f, curY + 45.0f);
+                else if (b.isDrop && diffTier >= 4) {
                     int orbId = (diffTier >= 7 && (i % 3 == 0)) ? 1330 : (diffTier >= 6 ? 141 : 36);
                     lvl += fmt::format("1,8,2,{:.1f},3,{:.1f},21,12;", x + 15.0f, curY + 30.0f);
                     if (diffTier >= 6) lvl += fmt::format("1,8,2,{:.1f},3,{:.1f},21,12;", x + 45.0f, curY + 30.0f);
@@ -471,18 +419,70 @@ static void generateAutoLevel(LevelEditorLayer* ed, int diffTier) {
             float center = std::clamp(155.0f + std::sin((float)i * 0.72f) * (b.isDrop ? 62.0f : 32.0f), 95.0f, 230.0f);
             float botY = center - gap * 0.5f, topY = center + gap * 0.5f;
             lvl += fmt::format("1,1,2,{:.1f},3,{:.1f},21,10,22,11;1,211,2,{:.1f},3,{:.1f},21,11,22,12,128,0.8,129,0.8;1,1,2,{:.1f},3,{:.1f},21,10,22,11;1,211,2,{:.1f},3,{:.1f},21,11,22,12,128,0.8,129,0.8;", x, botY, x, botY, x, topY, x, topY);
-            if (b.isDrop && diffTier >= 4 && (i % 3 == 0)) {
-                lvl += fmt::format("1,1705,2,{:.1f},3,{:.1f},21,12,128,0.62,129,0.62;", x + 15.0f, center);
-            }
+            if (b.isDrop && diffTier >= 4 && (i % 3 == 0)) lvl += fmt::format("1,1705,2,{:.1f},3,{:.1f},21,12,128,0.62,129,0.62;", x + 15.0f, center);
         }
     }
     ed->createObjectsFromString(lvl, true, true);
     ed->updateOptions();
-    std::array<const char*, 10> diffNames = {
-        "Easy", "Normal", "Hard", "Harder", "Insane",
-        "Easy Demon", "Med Demon", "Hard Demon", "Insane Demon", "Extreme Demon"
-    };
+    std::array<const char*, 10> diffNames = { "Easy", "Normal", "Hard", "Harder", "Insane", "Easy Demon", "Med Demon", "Hard Demon", "Insane Demon", "Extreme Demon" };
     Notification::create(fmt::format("Built {} ({} Beats)!", diffNames[std::clamp(diffTier, 0, 9)], beats.size()), NotificationIcon::Success)->show();
+}
+static void buildRhythmLevel(LevelEditorLayer* ed, const asp::fs::Path& gifPath, int diffTier) {
+    if (!ed) return;
+    GifCfg bgCfg;
+    bgCfg.fit = true;
+    bgCfg.unl = false;
+    bgCfg.solidAll = false;
+    importGif(ed, gifPath, bgCfg);
+
+    auto beats = analyzeSongBeats(ed, 120 + diffTier * 20);
+    float speedX = (diffTier == 0) ? 251.0f : (diffTier == 1 ? 311.0f : (diffTier == 2 ? 387.0f : 468.0f));
+    int noteStep = (diffTier == 0) ? 3 : (diffTier == 1 ? 2 : 1);
+
+    std::string lvl;
+    lvl += "1,1817,2,60,3,330,80,1,77,3;";
+    lvl += "1,1615,2,180,3,275,80,1,20,1;";
+    lvl += "1,1811,2,90,3,330,80,1,77,0,88,0,51,999,56,1;";
+    lvl += "1,1049,2,30,3,330,51,999,56,0;";
+    lvl += "1,1,2,465,3,75,57,999,128,1.2,129,2.5;";
+
+    std::array<const char*, 4> labels = { "EASY", "MEDIUM", "HARD", "DEMON" };
+    for (int d = 0; d < 4; ++d) {
+        float lx = 180.0f + d * 60.0f;
+        lvl += fmt::format("1,914,2,{:.1f},3,225,31,{};", lx, labels[d]);
+        lvl += fmt::format("1,1595,2,{:.1f},3,195,51,{},82,1;", lx, 700 + d);
+    }
+    lvl += "1,914,2,210,3,150,31,SPEED UP;1,1595,2,210,3,125,51,710,82,1;";
+    lvl += "1,914,2,330,3,150,31,AUTO PLAY;1,1595,2,330,3,125,51,711,82,1;";
+    lvl += "1,1049,2,30,3,360,51,710,56,0;";
+    lvl += "1,1049,2,30,3,390,51,711,56,0;";
+
+    int startSpeed = (diffTier == 0) ? 200 : (diffTier == 1 ? 201 : (diffTier == 2 ? 202 : 203));
+    lvl += fmt::format("1,{},2,435,3,75;", startSpeed);
+    lvl += "1,202,2,450,3,75,57,710;";
+    lvl += "1,75,2,495,3,75;";
+
+    float lastX = 510.0f;
+    for (size_t i = 0; i < beats.size(); ++i) {
+        const auto& b = beats[i];
+        float x = 510.0f + b.timeSec * speedX;
+        lastX = x;
+        lvl += fmt::format("1,1,2,{:.1f},3,45,21,10,22,11;", x);
+        lvl += fmt::format("1,211,2,{:.1f},3,45,21,11,22,12,128,0.8,129,0.8;", x);
+
+        if ((int)i % noteStep == 0 || b.isDrop) {
+            int orbId = b.isDrop ? 141 : 36;
+            lvl += fmt::format("1,{},2,{:.1f},3,95;", orbId, x);
+            lvl += fmt::format("1,35,2,{:.1f},3,62,57,711;", x - 8.0f);
+            lvl += fmt::format("1,1817,2,{:.1f},3,68,11,1,80,1,77,-1,62,1;", x + 22.0f);
+            lvl += fmt::format("1,1006,2,{:.1f},3,68,11,1,7,255,8,30,9,30,45,0.02,46,0.05,47,0.15,51,1000,62,1;", x + 22.0f);
+        }
+    }
+    lvl += fmt::format("1,74,2,{:.1f},3,75;", lastX + 45.0f);
+
+    ed->createObjectsFromString(lvl, true, true);
+    ed->updateOptions();
+    Notification::create("Built Endless Rhythm Level (Toggleable Auto-Play + 3 Lives)!", NotificationIcon::Success)->show();
 }
 struct SafeStatMultiplierHook : Modify<SafeStatMultiplierHook, GameStatsManager> {
     void incrementStat(const char* key, int amount) {
@@ -505,33 +505,20 @@ struct AllCurrencyLevelHook : Modify<AllCurrencyLevelHook, PlayLayer> {
         if (getLootMult() > 1 && !m_isPracticeMode && !m_fields->rewarded) {
             m_fields->rewarded = true;
             if (auto* gsm = GameStatsManager::sharedState()) {
-                gsm->incrementStat("14", 25);
-                gsm->incrementStat("13", 5);
-                gsm->incrementStat("21", 1);
-                for (int s = 16; s <= 27; ++s) {
-                    if (s != 21 && s != 22) gsm->incrementStat(std::to_string(s).c_str(), 1);
-                }
+                gsm->incrementStat("14", 25); gsm->incrementStat("13", 5); gsm->incrementStat("21", 1);
+                for (int s = 16; s <= 27; ++s) if (s != 21 && s != 22) gsm->incrementStat(std::to_string(s).c_str(), 1);
             }
         }
     }
 };
 
 struct OptionalIconUnlockHook : Modify<OptionalIconUnlockHook, GameManager> {
-    bool isIconUnlocked(int id, IconType type) {
-        return isUnlockIconsOn() ? true : GameManager::isIconUnlocked(id, type);
-    }
-    bool isColorUnlocked(int id, UnlockType type) {
-        return isUnlockIconsOn() ? true : GameManager::isColorUnlocked(id, type);
-    }
+    bool isIconUnlocked(int id, IconType type) { return isUnlockIconsOn() ? true : GameManager::isIconUnlocked(id, type); }
+    bool isColorUnlocked(int id, UnlockType type) { return isUnlockIconsOn() ? true : GameManager::isColorUnlocked(id, type); }
 };
 
 struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
-    struct Fields {
-        CCSprite* skinSprite = nullptr;
-        CCTexture2D* lastTex = nullptr;
-        float trailSpawnTimer = 0.0f;
-    };
-
+    struct Fields { CCSprite* skinSprite = nullptr; CCTexture2D* lastTex = nullptr; float trailSpawnTimer = 0.0f; };
     void setDefaultPartsVisible(bool vis) {
         if (m_iconSprite) m_iconSprite->setVisible(vis);
         if (m_iconSpriteSecondary) m_iconSpriteSecondary->setVisible(vis);
@@ -539,38 +526,21 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
         if (m_vehicleSprite) m_vehicleSprite->setVisible(vis);
         if (m_vehicleSpriteSecondary) m_vehicleSpriteSecondary->setVisible(vis);
     }
-
     void update(float dt) {
         PlayerObject::update(dt);
         auto* pl = PlayLayer::get();
         bool isPrimary = (!pl || this == pl->m_player1);
         auto& asset = s_modeSkins[getPlayerModeIndex(this)];
         if (asset.frames.empty()) {
-            if (m_fields->skinSprite) {
-                m_fields->skinSprite->removeFromParent();
-                m_fields->skinSprite = nullptr;
-                m_fields->lastTex = nullptr;
-                setDefaultPartsVisible(true);
-            }
+            if (m_fields->skinSprite) { m_fields->skinSprite->removeFromParent(); m_fields->skinSprite = nullptr; m_fields->lastTex = nullptr; setDefaultPartsVisible(true); }
         } else {
             if (isPrimary) asset.tick(dt);
             if (auto* tex = asset.currentTex()) {
-                if (!m_fields->skinSprite) {
-                    m_fields->skinSprite = CCSprite::createWithTexture(tex);
-                    m_fields->skinSprite->setZOrder(50);
-                    this->addChild(m_fields->skinSprite);
-                } else if (m_fields->lastTex != tex) {
-                    m_fields->skinSprite->setTexture(tex);
-                    auto sz = tex->getContentSize();
-                    m_fields->skinSprite->setTextureRect({ 0, 0, sz.width, sz.height });
-                }
-                m_fields->lastTex = tex;
-                auto sz = tex->getContentSize();
-                float side = 30.0f * getSkinScale();
-                m_fields->skinSprite->setScaleX(side / std::max(1.0f, sz.width));
-                m_fields->skinSprite->setScaleY(side / std::max(1.0f, sz.height));
-                m_fields->skinSprite->setFlipX(this->isFlipX());
-                m_fields->skinSprite->setFlipY(this->isFlipY());
+                if (!m_fields->skinSprite) { m_fields->skinSprite = CCSprite::createWithTexture(tex); m_fields->skinSprite->setZOrder(50); this->addChild(m_fields->skinSprite); }
+                else if (m_fields->lastTex != tex) { m_fields->skinSprite->setTexture(tex); auto sz = tex->getContentSize(); m_fields->skinSprite->setTextureRect({ 0, 0, sz.width, sz.height }); }
+                m_fields->lastTex = tex; auto sz = tex->getContentSize(); float side = 30.0f * getSkinScale();
+                m_fields->skinSprite->setScaleX(side / std::max(1.0f, sz.width)); m_fields->skinSprite->setScaleY(side / std::max(1.0f, sz.height));
+                m_fields->skinSprite->setFlipX(this->isFlipX()); m_fields->skinSprite->setFlipY(this->isFlipY());
                 setDefaultPartsVisible(false);
             }
         }
@@ -580,23 +550,11 @@ struct CustomPlayerSkinHook : Modify<CustomPlayerSkinHook, PlayerObject> {
             if (m_fields->trailSpawnTimer >= 0.028f) {
                 m_fields->trailSpawnTimer = 0.0f;
                 if (auto* tTex = s_trailSkin.currentTex()) {
-                    auto* node = CCSprite::createWithTexture(tTex);
-                    node->setPosition(this->getPosition());
-                    auto tSz = tTex->getContentSize();
-                    float side = 22.0f * getSkinScale();
-                    node->setScaleX(side / std::max(1.0f, tSz.width));
-                    node->setScaleY(side / std::max(1.0f, tSz.height));
-                    node->setOpacity(210);
+                    auto* node = CCSprite::createWithTexture(tTex); node->setPosition(this->getPosition());
+                    auto tSz = tTex->getContentSize(); float side = 22.0f * getSkinScale();
+                    node->setScaleX(side / std::max(1.0f, tSz.width)); node->setScaleY(side / std::max(1.0f, tSz.height)); node->setOpacity(210);
                     this->getParent()->addChild(node, std::max(0, this->getZOrder() - 1));
-                    node->runAction(CCSequence::create(
-                        CCSpawn::create(
-                            CCFadeOut::create(0.32f),
-                            CCScaleTo::create(0.32f, node->getScaleX() * 0.35f, node->getScaleY() * 0.35f),
-                            nullptr
-                        ),
-                        CCRemoveSelf::create(),
-                        nullptr
-                    ));
+                    node->runAction(CCSequence::create(CCSpawn::create(CCFadeOut::create(0.32f), CCScaleTo::create(0.32f, node->getScaleX() * 0.35f, node->getScaleY() * 0.35f), nullptr), CCRemoveSelf::create(), nullptr));
                 }
             }
         }
@@ -609,39 +567,22 @@ protected:
         if (!Popup::init(380.0f, 195.0f)) return false;
         this->setTitle("GDPS / Server Switcher");
         auto sz = m_mainLayer->getContentSize();
-        auto lbl = CCLabelBMFont::create("Server Database URL:", "bigFont.fnt");
-        lbl->setScale(0.24f); lbl->setPosition({ sz.width / 2, sz.height - 52 });
-        m_mainLayer->addChild(lbl);
-        m_urlInput = TextInput::create(320.0f, "https://your-gdps.com");
-        m_urlInput->setString(getCustomServerUrl());
-        m_urlInput->setCommonFilter(CommonFilter::Any);
-        m_urlInput->setPosition({ sz.width / 2, sz.height - 84 });
-        m_mainLayer->addChild(m_urlInput);
+        auto lbl = CCLabelBMFont::create("Server Database URL:", "bigFont.fnt"); lbl->setScale(0.24f); lbl->setPosition({ sz.width / 2, sz.height - 52 }); m_mainLayer->addChild(lbl);
+        m_urlInput = TextInput::create(320.0f, "https://your-gdps.com"); m_urlInput->setString(getCustomServerUrl()); m_urlInput->setCommonFilter(CommonFilter::Any); m_urlInput->setPosition({ sz.width / 2, sz.height - 84 }); m_mainLayer->addChild(m_urlInput);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto saveBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Save Server", "goldFont.fnt", "GJ_button_01.png", 0.56f), this, menu_selector(ServerSwitchPopup::onSave));
-        saveBtn->setPosition({ -82, -52 }); m->addChild(saveBtn);
-        auto resetBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Reset Official", "goldFont.fnt", "GJ_button_06.png", 0.56f), this, menu_selector(ServerSwitchPopup::onReset));
-        resetBtn->setPosition({ 82, -52 }); m->addChild(resetBtn);
+        auto saveBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Save Server", "goldFont.fnt", "GJ_button_01.png", 0.56f), this, menu_selector(ServerSwitchPopup::onSave)); saveBtn->setPosition({ -82, -52 }); m->addChild(saveBtn);
+        auto resetBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Reset Official", "goldFont.fnt", "GJ_button_06.png", 0.56f), this, menu_selector(ServerSwitchPopup::onReset)); resetBtn->setPosition({ 82, -52 }); m->addChild(resetBtn);
         return true;
     }
     void onSave(CCObject*) {
         std::string url = m_urlInput->getString();
         while (!url.empty() && (url.back() == ' ' || url.back() == '/')) url.pop_back();
-        Mod::get()->setSavedValue<std::string>("gdps_url", url);
-        this->onClose(nullptr);
+        Mod::get()->setSavedValue<std::string>("gdps_url", url); this->onClose(nullptr);
         Notification::create(url.empty() ? "Using Official GD Server" : "Switched GDPS Server!", NotificationIcon::Success)->show();
     }
-    void onReset(CCObject*) {
-        Mod::get()->setSavedValue<std::string>("gdps_url", "");
-        this->onClose(nullptr);
-        Notification::create("Reset to Official GD Server!", NotificationIcon::Info)->show();
-    }
+    void onReset(CCObject*) { Mod::get()->setSavedValue<std::string>("gdps_url", ""); this->onClose(nullptr); Notification::create("Reset to Official GD Server!", NotificationIcon::Info)->show(); }
 public:
-    static ServerSwitchPopup* create() {
-        auto r = new ServerSwitchPopup();
-        if (r && r->init()) { r->autorelease(); return r; }
-        CC_SAFE_DELETE(r); return nullptr;
-    }
+    static ServerSwitchPopup* create() { auto r = new ServerSwitchPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
 class LootMultPopup : public geode::Popup {
@@ -651,36 +592,22 @@ protected:
         if (!Popup::init(360.0f, 200.0f)) return false;
         this->setTitle("Safe Multiplier (No Leaderboard Stats)");
         auto sz = m_mainLayer->getContentSize();
-        auto l = CCLabelBMFont::create("Any Multiplier (1x+):", "bigFont.fnt");
-        l->setScale(0.24f); l->setPosition({ sz.width / 2 - 52, sz.height - 58 });
-        m_mainLayer->addChild(l);
-        m_mult = TextInput::create(85.0f, "1");
-        m_mult->setString(std::to_string(getLootMult()));
-        m_mult->setCommonFilter(CommonFilter::Uint);
-        m_mult->setMaxCharCount(7);
-        m_mult->setPosition({ sz.width / 2 + 88, sz.height - 58 });
-        m_mainLayer->addChild(m_mult);
-        auto note = CCLabelBMFont::create("Multiplies Orbs, Keys, Diamonds, Shards & Jumps safely.", "chatFont.fnt");
-        note->setScale(0.55f); note->setColor({ 180, 255, 180 }); note->setPosition({ sz.width / 2, sz.height - 92 });
-        m_mainLayer->addChild(note);
+        auto l = CCLabelBMFont::create("Any Multiplier (1x+):", "bigFont.fnt"); l->setScale(0.24f); l->setPosition({ sz.width / 2 - 52, sz.height - 58 }); m_mainLayer->addChild(l);
+        m_mult = TextInput::create(85.0f, "1"); m_mult->setString(std::to_string(getLootMult())); m_mult->setCommonFilter(CommonFilter::Uint); m_mult->setMaxCharCount(7); m_mult->setPosition({ sz.width / 2 + 88, sz.height - 58 }); m_mainLayer->addChild(m_mult);
+        auto note = CCLabelBMFont::create("Multiplies Orbs, Keys, Diamonds, Shards & Jumps safely.", "chatFont.fnt"); note->setScale(0.55f); note->setColor({ 180, 255, 180 }); note->setPosition({ sz.width / 2, sz.height - 92 }); m_mainLayer->addChild(note);
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        auto saveBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Apply Multiplier", "goldFont.fnt", "GJ_button_01.png", 0.62f), this, menu_selector(LootMultPopup::onSave));
-        saveBtn->setPosition({ 0, -52 }); m->addChild(saveBtn);
+        auto saveBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Apply Multiplier", "goldFont.fnt", "GJ_button_01.png", 0.62f), this, menu_selector(LootMultPopup::onSave)); saveBtn->setPosition({ 0, -52 }); m->addChild(saveBtn);
         return true;
     }
     void onSave(CCObject*) {
         int clamped = (int)std::clamp<long long>(std::atoll(m_mult->getString().c_str()), 1, 1000000);
-        Mod::get()->setSavedValue<int64_t>("loot_mult", clamped);
-        this->onClose(nullptr);
+        Mod::get()->setSavedValue<int64_t>("loot_mult", clamped); this->onClose(nullptr);
         Notification::create(fmt::format("Safe Multiplier set to {}x!", clamped), NotificationIcon::Success)->show();
     }
 public:
-    static LootMultPopup* create() {
-        auto r = new LootMultPopup();
-        if (r && r->init()) { r->autorelease(); return r; }
-        CC_SAFE_DELETE(r); return nullptr;
-    }
+    static LootMultPopup* create() { auto r = new LootMultPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
+
 class AutoLevelPopup : public geode::Popup {
 protected:
     bool init() {
@@ -688,27 +615,16 @@ protected:
         this->setTitle("Auto Level & Song Beat-Drop Builder");
         auto sz = m_mainLayer->getContentSize();
         auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
-        std::array<const char*, 10> diffs = {
-            "Easy", "Normal", "Hard", "Harder", "Insane",
-            "Easy Demon", "Med Demon", "Hard Demon", "Insane Demon", "Extreme Demon"
-        };
+        std::array<const char*, 10> diffs = { "Easy", "Normal", "Hard", "Harder", "Insane", "Easy Demon", "Med Demon", "Hard Demon", "Insane Demon", "Extreme Demon" };
         for (int i = 0; i < 10; ++i) {
             auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create(diffs[i], "goldFont.fnt", (i >= 5) ? "GJ_button_06.png" : "GJ_button_01.png", 0.38f), this, menu_selector(AutoLevelPopup::onPickDiff));
             btn->setTag(i); btn->setPosition({ -156.0f + (i % 5) * 78.0f, 38.0f - (i / 5) * 52.0f }); m->addChild(btn);
         }
         return true;
     }
-    void onPickDiff(CCObject* sender) {
-        int tier = static_cast<CCMenuItemSpriteExtra*>(sender)->getTag();
-        this->onClose(nullptr);
-        if (auto* ed = LevelEditorLayer::get()) generateAutoLevel(ed, tier);
-    }
+    void onPickDiff(CCObject* sender) { int tier = static_cast<CCMenuItemSpriteExtra*>(sender)->getTag(); this->onClose(nullptr); if (auto* ed = LevelEditorLayer::get()) generateAutoLevel(ed, tier); }
 public:
-    static AutoLevelPopup* create() {
-        auto r = new AutoLevelPopup();
-        if (r && r->init()) { r->autorelease(); return r; }
-        CC_SAFE_DELETE(r); return nullptr;
-    }
+    static AutoLevelPopup* create() { auto r = new AutoLevelPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 
 class SkinManagerPopup : public geode::Popup {
@@ -723,14 +639,10 @@ protected:
             auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create(names[i], "goldFont.fnt", "GJ_button_01.png", 0.44f), this, menu_selector(SkinManagerPopup::onPickMode));
             btn->setTag(i); btn->setPosition({ -142.0f + (i % 4) * 95.0f, 56.0f - (i / 4) * 44.0f }); m->addChild(btn);
         }
-        auto allBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("All Modes", "goldFont.fnt", "GJ_button_02.png", 0.48f), this, menu_selector(SkinManagerPopup::onPickAll));
-        allBtn->setPosition({ -118, -36 }); m->addChild(allBtn);
-        auto trailBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Trail GIF", "goldFont.fnt", "GJ_button_04.png", 0.48f), this, menu_selector(SkinManagerPopup::onPickTrail));
-        trailBtn->setPosition({ 0, -36 }); m->addChild(trailBtn);
-        auto clrTrailBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Trail", "goldFont.fnt", "GJ_button_05.png", 0.48f), this, menu_selector(SkinManagerPopup::onClearTrail));
-        clrTrailBtn->setPosition({ 118, -36 }); m->addChild(clrTrailBtn);
-        auto clrAllBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear All Skins", "goldFont.fnt", "GJ_button_06.png", 0.50f), this, menu_selector(SkinManagerPopup::onClearAll));
-        clrAllBtn->setPosition({ 0, -86 }); m->addChild(clrAllBtn);
+        auto allBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("All Modes", "goldFont.fnt", "GJ_button_02.png", 0.48f), this, menu_selector(SkinManagerPopup::onPickAll)); allBtn->setPosition({ -118, -36 }); m->addChild(allBtn);
+        auto trailBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Trail GIF", "goldFont.fnt", "GJ_button_04.png", 0.48f), this, menu_selector(SkinManagerPopup::onPickTrail)); trailBtn->setPosition({ 0, -36 }); m->addChild(trailBtn);
+        auto clrTrailBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Trail", "goldFont.fnt", "GJ_button_05.png", 0.48f), this, menu_selector(SkinManagerPopup::onClearTrail)); clrTrailBtn->setPosition({ 118, -36 }); m->addChild(clrTrailBtn);
+        auto clrAllBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear All Skins", "goldFont.fnt", "GJ_button_06.png", 0.50f), this, menu_selector(SkinManagerPopup::onClearAll)); clrAllBtn->setPosition({ 0, -86 }); m->addChild(clrAllBtn);
         return true;
     }
     void onPickMode(CCObject* sender) { int m = static_cast<CCMenuItemSpriteExtra*>(sender)->getTag(); this->onClose(nullptr); pickModeSkin(m, false); }
@@ -739,145 +651,77 @@ protected:
     void onClearTrail(CCObject*) { s_trailSkin.clear(); Notification::create("Restored Default Trail!", NotificationIcon::Info)->show(); }
     void onClearAll(CCObject*) { clearAllCustomSkins(); Notification::create("Cleared All Custom Skins!", NotificationIcon::Info)->show(); }
 public:
-    static SkinManagerPopup* create() {
-        auto r = new SkinManagerPopup();
-        if (r && r->init()) { r->autorelease(); return r; }
-        CC_SAFE_DELETE(r); return nullptr;
-    }
+    static SkinManagerPopup* create() { auto r = new SkinManagerPopup(); if (r && r->init()) { r->autorelease(); return r; } CC_SAFE_DELETE(r); return nullptr; }
 };
 struct GarageSkinHook : Modify<GarageSkinHook, GJGarageLayer> {
-    struct Fields {
-        TextInput* sizeInput = nullptr;
-        CCSprite* previewSprite = nullptr;
-        CCTexture2D* lastPreviewTex = nullptr;
-    };
-
+    struct Fields { TextInput* sizeInput = nullptr; CCSprite* previewSprite = nullptr; CCTexture2D* lastPreviewTex = nullptr; };
     bool init() {
         if (!GJGarageLayer::init()) return false;
         auto win = CCDirector::sharedDirector()->getWinSize();
-        auto szLbl = CCLabelBMFont::create("Size:", "bigFont.fnt");
-        szLbl->setScale(0.22f); szLbl->setPosition({ win.width - 96.0f, 82.0f });
-        this->addChild(szLbl, 20);
-        m_fields->sizeInput = TextInput::create(46.0f, "1.0");
-        m_fields->sizeInput->setString(fmt::format("{:.2f}", getSkinScale()));
-        m_fields->sizeInput->setCommonFilter(CommonFilter::Float);
-        m_fields->sizeInput->setPosition({ win.width - 52.0f, 82.0f });
-        this->addChild(m_fields->sizeInput, 20);
-        auto unlockLbl = CCLabelBMFont::create("Unlock All", "bigFont.fnt");
-        unlockLbl->setScale(0.20f); unlockLbl->setAnchorPoint({ 0.0f, 0.5f }); unlockLbl->setPosition({ 56.0f, win.height - 26.0f });
-        this->addChild(unlockLbl, 20);
+        auto szLbl = CCLabelBMFont::create("Size:", "bigFont.fnt"); szLbl->setScale(0.22f); szLbl->setPosition({ win.width - 96.0f, 82.0f }); this->addChild(szLbl, 20);
+        m_fields->sizeInput = TextInput::create(46.0f, "1.0"); m_fields->sizeInput->setString(fmt::format("{:.2f}", getSkinScale())); m_fields->sizeInput->setCommonFilter(CommonFilter::Float); m_fields->sizeInput->setPosition({ win.width - 52.0f, 82.0f }); this->addChild(m_fields->sizeInput, 20);
+        auto unlockLbl = CCLabelBMFont::create("Unlock All", "bigFont.fnt"); unlockLbl->setScale(0.20f); unlockLbl->setAnchorPoint({ 0.0f, 0.5f }); unlockLbl->setPosition({ 56.0f, win.height - 26.0f }); this->addChild(unlockLbl, 20);
         auto m = CCMenu::create(); m->setPosition({ 0, 0 }); this->addChild(m, 20);
-        auto unlockTog = CCMenuItemToggler::createWithStandardSprites(this, menu_selector(GarageSkinHook::onToggleUnlockAll), 0.55f);
-        unlockTog->toggle(isUnlockIconsOn()); unlockTog->setPosition({ 42.0f, win.height - 26.0f }); m->addChild(unlockTog);
-        auto pickBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Skins & Trail", "goldFont.fnt", "GJ_button_01.png", 0.46f), this, menu_selector(GarageSkinHook::onOpenSkinPopup));
-        pickBtn->setPosition({ win.width - 68.0f, 52.0f }); m->addChild(pickBtn);
-        auto clrBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear All", "goldFont.fnt", "GJ_button_06.png", 0.48f), this, menu_selector(GarageSkinHook::onClearGarageSkin));
-        clrBtn->setPosition({ win.width - 68.0f, 22.0f }); m->addChild(clrBtn);
+        auto unlockTog = CCMenuItemToggler::createWithStandardSprites(this, menu_selector(GarageSkinHook::onToggleUnlockAll), 0.55f); unlockTog->toggle(isUnlockIconsOn()); unlockTog->setPosition({ 42.0f, win.height - 26.0f }); m->addChild(unlockTog);
+        auto pickBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Skins & Trail", "goldFont.fnt", "GJ_button_01.png", 0.46f), this, menu_selector(GarageSkinHook::onOpenSkinPopup)); pickBtn->setPosition({ win.width - 68.0f, 52.0f }); m->addChild(pickBtn);
+        auto clrBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear All", "goldFont.fnt", "GJ_button_06.png", 0.48f), this, menu_selector(GarageSkinHook::onClearGarageSkin)); clrBtn->setPosition({ win.width - 68.0f, 22.0f }); m->addChild(clrBtn);
         this->scheduleUpdate();
         return true;
     }
-
-    void onToggleUnlockAll(CCObject*) {
-        bool next = !isUnlockIconsOn();
-        Mod::get()->setSavedValue<bool>("unlock_icons", next);
-        this->selectTab(m_iconType);
-        Notification::create(next ? "Unlock All Icons: ON" : "Unlock All Icons: OFF", NotificationIcon::Info)->show();
-    }
-
-    void setPreviewPartsVisible(bool vis) {
-        if (!m_playerObject) return;
-        if (auto* children = m_playerObject->getChildren()) {
-            for (auto* child : CCArrayExt<CCNode*>(children)) {
-                if (child && child != m_fields->previewSprite) child->setVisible(vis);
-            }
-        }
-    }
-
+    void onToggleUnlockAll(CCObject*) { bool next = !isUnlockIconsOn(); Mod::get()->setSavedValue<bool>("unlock_icons", next); this->selectTab(m_iconType); Notification::create(next ? "Unlock All Icons: ON" : "Unlock All Icons: OFF", NotificationIcon::Info)->show(); }
+    void setPreviewPartsVisible(bool vis) { if (!m_playerObject) return; if (auto* children = m_playerObject->getChildren()) for (auto* child : CCArrayExt<CCNode*>(children)) if (child && child != m_fields->previewSprite) child->setVisible(vis); }
     void update(float dt) {
         GJGarageLayer::update(dt);
         if (!m_playerObject) return;
         auto& asset = s_modeSkins[iconTypeToModeIndex(m_iconType)];
         if (asset.frames.empty()) {
-            if (m_fields->previewSprite) {
-                m_fields->previewSprite->removeFromParent();
-                m_fields->previewSprite = nullptr;
-                m_fields->lastPreviewTex = nullptr;
-                setPreviewPartsVisible(true);
-            }
+            if (m_fields->previewSprite) { m_fields->previewSprite->removeFromParent(); m_fields->previewSprite = nullptr; m_fields->lastPreviewTex = nullptr; setPreviewPartsVisible(true); }
             return;
         }
         asset.tick(dt);
         if (auto* tex = asset.currentTex()) {
-            if (!m_fields->previewSprite) {
-                m_fields->previewSprite = CCSprite::createWithTexture(tex);
-                m_fields->previewSprite->setZOrder(50);
-                m_playerObject->addChild(m_fields->previewSprite);
-            } else if (m_fields->lastPreviewTex != tex) {
-                m_fields->previewSprite->setTexture(tex);
-                auto sz = tex->getContentSize();
-                m_fields->previewSprite->setTextureRect({ 0, 0, sz.width, sz.height });
-            }
-            m_fields->lastPreviewTex = tex;
-            auto sz = tex->getContentSize();
-            float side = 30.0f * getSkinScale();
-            m_fields->previewSprite->setScaleX(side / std::max(1.0f, sz.width));
-            m_fields->previewSprite->setScaleY(side / std::max(1.0f, sz.height));
+            if (!m_fields->previewSprite) { m_fields->previewSprite = CCSprite::createWithTexture(tex); m_fields->previewSprite->setZOrder(50); m_playerObject->addChild(m_fields->previewSprite); }
+            else if (m_fields->lastPreviewTex != tex) { m_fields->previewSprite->setTexture(tex); auto sz = tex->getContentSize(); m_fields->previewSprite->setTextureRect({ 0, 0, sz.width, sz.height }); }
+            m_fields->lastPreviewTex = tex; auto sz = tex->getContentSize(); float side = 30.0f * getSkinScale();
+            m_fields->previewSprite->setScaleX(side / std::max(1.0f, sz.width)); m_fields->previewSprite->setScaleY(side / std::max(1.0f, sz.height));
             setPreviewPartsVisible(false);
         }
     }
-
-    void saveSizeInput() {
-        if (m_fields->sizeInput) {
-            float s = std::atof(m_fields->sizeInput->getString().c_str());
-            if (s > 0.05f) Mod::get()->setSavedValue<double>("skin_scale", std::clamp(s, 0.2f, 5.0f));
-        }
-    }
-
+    void saveSizeInput() { if (m_fields->sizeInput) { float s = std::atof(m_fields->sizeInput->getString().c_str()); if (s > 0.05f) Mod::get()->setSavedValue<double>("skin_scale", std::clamp(s, 0.2f, 5.0f)); } }
     void onOpenSkinPopup(CCObject*) { saveSizeInput(); SkinManagerPopup::create()->show(); }
-    void onClearGarageSkin(CCObject*) {
-        saveSizeInput();
-        clearAllCustomSkins();
-        s_trailSkin.clear();
-        Notification::create("Restored Default Skins & Trail!", NotificationIcon::Info)->show();
-    }
+    void onClearGarageSkin(CCObject*) { saveSizeInput(); clearAllCustomSkins(); s_trailSkin.clear(); Notification::create("Restored Default Skins & Trail!", NotificationIcon::Info)->show(); }
 };
 
 struct MenuServerBtnHook : Modify<MenuServerBtnHook, MenuLayer> {
     bool init() {
         if (!MenuLayer::init()) return false;
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("GDPS", "goldFont.fnt", "GJ_button_03.png", 0.55f), this, menu_selector(MenuServerBtnHook::onOpenServer));
-        auto m = CCMenu::create();
-        m->setPosition({ 45.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
-        m->addChild(btn);
-        this->addChild(m, 20);
+        auto m = CCMenu::create(); m->setPosition({ 45.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f }); m->addChild(btn); this->addChild(m, 20);
         return true;
     }
     void onOpenServer(CCObject*) { ServerSwitchPopup::create()->show(); }
 };
+
 static std::vector<int> extractTopColors(const asp::fs::Path& path) {
     std::vector<int> res;
     std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
     if (!f.is_open()) return res;
-    std::vector<unsigned char> buf(f.tellg());
-    f.seekg(0, std::ios::beg);
-    if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return res;
-    int w = 0, h = 0, c = 0;
-    unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4);
-    if (!data || w <= 0 || h <= 0) return res;
-    std::map<int, int> counts;
-    for (int i = 0; i < w * h; i += std::max(1, (w * h) / 4000)) {
-        if (data[i * 4 + 3] >= 100) {
-            counts[(((data[i * 4] / 24) * 24) << 16) | (((data[i * 4 + 1] / 24) * 24) << 8) | ((data[i * 4 + 2] / 24) * 24)]++;
-        }
-    }
-    stbi_image_free(data);
-    std::vector<std::pair<int, int>> sorted(counts.begin(), counts.end());
-    std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.second > b.second; });
-    for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
-    return res;
+    std::vector<unsigned char> buf(f.tellg()); f.seekg(0
+, std::ios::beg);
+if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return res;
+int w = 0, h = 0, c = 0;
+unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4);
+if (!data || w <= 0 || h <= 0) return res;
+std::map<int, int> counts;
+for (int i = 0; i < w * h; i += std::max(1, (w * h) / 4000)) {
+if (data[i * 4 + 3] >= 100) counts[(((data[i * 4] / 24) * 24) << 16) | (((data[i * 4 + 1] / 24) * 24) << 8) | ((data[i * 4 + 2] / 24) * 24)]++;
 }
-
-class GifColorSelectPopup : public geode::Popup {
+stbi_image_free(data);
+std::vector<std::pair<int, int>> sorted(counts.begin(), counts.end());
+std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.second > b.second; });
+for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
+return res;
+}class GifColorSelectPopup : public geode::Popup {
 protected:
     asp::fs::Path m_path;
     GifCfg m_cfg;
@@ -937,8 +781,8 @@ protected:
     CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_sol = nullptr, *m_ico = nullptr;
 
     bool init() {
-        if (!Popup::init(450.0f, 265.0f)) return false;
-        this->setTitle("GIF Importer, Auto-Level, Skins & GDPS");
+        if (!Popup::init(450.0f, 295.0f)) return false;
+        this->setTitle("GIF Importer, Rhythm Game, Skins & GDPS");
         auto sz = m_mainLayer->getContentSize();
         auto row = [&](const char* t, const std::string& d, float x, CommonFilter flt, TextInput*& o) {
             auto l = CCLabelBMFont::create(t, "bigFont.fnt");
@@ -962,26 +806,29 @@ protected:
             l->setPosition({ sz.width / 2 + x + 13, sz.height / 2 + y });
             m_mainLayer->addChild(l);
         };
-        tog("Auto-Fit", -185, 24, true, m_fit);
-        tog("Unlock", -82, 24, false, m_unl);
-        tog("All Solid", 12, 24, false, m_sol);
-        tog("All Icons", 112, 24, isUnlockIconsOn(), m_ico);
+        tog("Auto-Fit", -185, 36, true, m_fit);
+        tog("Unlock", -82, 36, false, m_unl);
+        tog("All Solid", 12, 36, false, m_sol);
+        tog("All Icons", 112, 36, isUnlockIconsOn(), m_ico);
 
         auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.46f), this, menu_selector(GifPopup::onPick));
-        btn->setPosition({ -142, -30 }); m->addChild(btn);
+        btn->setPosition({ -142, -16 }); m->addChild(btn);
         auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Solid by Color", "goldFont.fnt", "GJ_button_02.png", 0.46f), this, menu_selector(GifPopup::onPickColor));
-        colBtn->setPosition({ 0, -30 }); m->addChild(colBtn);
+        colBtn->setPosition({ 0, -16 }); m->addChild(colBtn);
         auto autoLvlBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Auto Level", "goldFont.fnt", "GJ_button_05.png", 0.46f), this, menu_selector(GifPopup::onAutoLevel));
-        autoLvlBtn->setPosition({ 142, -30 }); m->addChild(autoLvlBtn);
+        autoLvlBtn->setPosition({ 142, -16 }); m->addChild(autoLvlBtn);
+
+        auto rhythmBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Rhythm Level", "goldFont.fnt", "GJ_button_02.png", 0.46f), this, menu_selector(GifPopup::onBuildRhythm));
+        rhythmBtn->setPosition({ 0, -60 }); m->addChild(rhythmBtn);
 
         auto skinBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Skins & Trail", "goldFont.fnt", "GJ_button_04.png", 0.44f), this, menu_selector(GifPopup::onOpenSkins));
-        skinBtn->setPosition({ -155, -86 }); m->addChild(skinBtn);
+        skinBtn->setPosition({ -155, -104 }); m->addChild(skinBtn);
         auto clearBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Skins", "goldFont.fnt", "GJ_button_06.png", 0.44f), this, menu_selector(GifPopup::onClearSkin));
-        clearBtn->setPosition({ -52, -86 }); m->addChild(clearBtn);
+        clearBtn->setPosition({ -52, -104 }); m->addChild(clearBtn);
         auto multBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Safe Multi", "goldFont.fnt", "GJ_button_05.png", 0.44f), this, menu_selector(GifPopup::onLootMult));
-        multBtn->setPosition({ 52, -86 }); m->addChild(multBtn);
+        multBtn->setPosition({ 52, -104 }); m->addChild(multBtn);
         auto srvBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Servers", "goldFont.fnt", "GJ_button_03.png", 0.44f), this, menu_selector(GifPopup::onServerSwitch));
-        srvBtn->setPosition({ 155, -86 }); m->addChild(srvBtn);
+        srvBtn->setPosition({ 155, -104 }); m->addChild(srvBtn);
         return true;
     }
 
@@ -1005,6 +852,12 @@ protected:
     }
 
     void onAutoLevel(CCObject*) { readCfg(); this->onClose(nullptr); AutoLevelPopup::create()->show(); }
+    void onBuildRhythm(CCObject*) {
+        readCfg(); this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, {}), [](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) buildRhythmLevel(ed, opt.value(), 2);
+        });
+    }
     void onServerSwitch(CCObject*) { readCfg(); this->onClose(nullptr); ServerSwitchPopup::create()->show(); }
     void onLootMult(CCObject*) { readCfg(); this->onClose(nullptr); LootMultPopup::create()->show(); }
     void onOpenSkins(CCObject*) { readCfg(); this->onClose(nullptr); SkinManagerPopup::create()->show(); }
