@@ -351,7 +351,7 @@ struct BeatPoint {
 
 static std::vector<BeatPoint> analyzeSongBeats(LevelEditorLayer* ed, int totalBeatsFallback) {
     std::vector<BeatPoint> beats;
-    std::string audioFile = (ed && ed->m_levelSettings) ? ed->m_levelSettings->getAudioFileName() : "";
+    std::string audioFile = (ed && ed->m_level) ? std::string(ed->m_level->getAudioFileName()) : "";
     std::vector<unsigned char> raw;
     if (!audioFile.empty()) {
         std::ifstream f(CCFileUtils::sharedFileUtils()->fullPathForFilename(audioFile.c_str(), false), std::ios::binary | std::ios::ate);
@@ -438,7 +438,6 @@ static void generateAutoLevel(LevelEditorLayer* ed, int diffTier) {
         if (i % 3 == 0) {
             lvl += fmt::format("1,211,2,{:.1f},3,{:.1f},21,12,22,12,128,1.5,129,2.2;", x, 255.0f + (float)((i % 3) * 30.0f));
         }
-
         if (curMode == 0 || curMode == 2) {
             int stepChoice = (int)(rng() % 3);
             if (b.isDrop && diffTier >= 2) {
@@ -682,7 +681,6 @@ public:
         CC_SAFE_DELETE(r); return nullptr;
     }
 };
-
 class AutoLevelPopup : public geode::Popup {
 protected:
     bool init() {
@@ -933,7 +931,6 @@ public:
         CC_SAFE_DELETE(r); return nullptr;
     }
 };
-
 class GifPopup : public geode::Popup {
 protected:
     TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr, *m_skinSz = nullptr;
@@ -1033,25 +1030,27 @@ protected:
                 } else {
                     GifColorSelectPopup::create(opt.value(), cfg, cols)->show();
                 }
-}
-});
-}
+            }
+        });
+    }
+
 public:
-static GifPopup* create() {
-auto r = new GifPopup();
-if (r && r->init()) { r->autorelease(); return r; }
-CC_SAFE_DELETE(r); return nullptr;
-}
+    static GifPopup* create() {
+        auto r = new GifPopup();
+        if (r && r->init()) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r); return nullptr;
+    }
 };
+
 struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
-bool init(LevelEditorLayer* ed) {
-if (!EditorUI::init(ed)) return false;
-auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
-auto m = CCMenu::create();
-m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
-m->addChild(btn);
-this->addChild(m, 10);
-return true;
-}
-void onBtn(CCObject*) { GifPopup::create()->show(); }
+    bool init(LevelEditorLayer* ed) {
+        if (!EditorUI::init(ed)) return false;
+        auto btn = CCMenuItemSpriteExtra::create(CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small), this, menu_selector(GifEditorUI::onBtn));
+        auto m = CCMenu::create();
+        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
+        m->addChild(btn);
+        this->addChild(m, 10);
+        return true;
+    }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
 };
