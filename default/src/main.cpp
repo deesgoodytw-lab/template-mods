@@ -907,3 +907,211 @@ struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
     }
     void onBtn(CCObject*) { GifPopup::create()->show(); }
 };
+static std::vector<int> extractTopColors(const asp::fs::Path& path) {
+    std::vector<int> res;
+    std::ifstream f(path.native(), std::ios::binary | std::ios::ate);
+    if (!f.is_open()) return res;
+    std::vector<unsigned char> buf(f.tellg());
+    f.seekg(0, std::ios::beg);
+    if (!f.read(reinterpret_cast<char*>(buf.data()), buf.size())) return res;
+    int w = 0, h = 0, c = 0;
+    unsigned char* data = stbi_load_from_memory(buf.data(), (int)buf.size(), &w, &h, &c, 4);
+    if (!data || w <= 0 || h <= 0) return res;
+    std::map<int, int> counts;
+    for (int i = 0; i < w * h; i += std::max(1, (w * h) / 4000)) {
+        if (data[i * 4 + 3] >= 100) {
+            counts[(((data[i * 4] / 24) * 24) << 16) | (((data[i * 4 + 1] / 24) * 24) << 8) | ((data[i * 4 + 2] / 24) * 24)]++;
+        }
+    }
+    stbi_image_free(data);
+    std::vector<std::pair<int, int>> sorted(counts.begin(), counts.end());
+    std::sort(sorted.begin(), sorted.end(), [](auto& a, auto& b) { return a.second > b.second; });
+    for (size_t i = 0; i < std::min<size_t>(12, sorted.size()); ++i) res.push_back(sorted[i].first);
+    return res;
+}
+
+class GifColorSelectPopup : public geode::Popup {
+protected:
+    asp::fs::Path m_path;
+    GifCfg m_cfg;
+    std::vector<int> m_colors;
+    std::set<int> m_solidSelected;
+
+    bool init(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
+        if (!Popup::init(400.0f, 245.0f)) return false;
+        m_path = path; m_cfg = cfg; m_colors = colors;
+        this->setTitle("Tap Colors to Make Solid");
+        auto sz = m_mainLayer->getContentSize();
+        auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
+        for (size_t i = 0; i < m_colors.size(); ++i) {
+            int k = m_colors[i];
+            auto sq = CCLayerColor::create({ (GLubyte)((k >> 16) & 255), (GLubyte)((k >> 8) & 255), (GLubyte)(k & 255), 255 }, 42.0f, 42.0f);
+            sq->ignoreAnchorPointForPosition(false); sq->setAnchorPoint({ 0.5f, 0.5f });
+            auto btn = CCMenuItemSpriteExtra::create(sq, this, menu_selector(GifColorSelectPopup::onToggleColor));
+            btn->setTag((int)i); btn->setPosition({ -132.0f + (i % 6) * 53.0f, 40.0f - (i / 6) * 56.0f }); m->addChild(btn);
+            auto tag = CCLabelBMFont::create("PASS", "bigFont.fnt");
+            tag->setScale(0.22f); tag->setPosition({ 21.0f, 21.0f }); tag->setTag(500); sq->addChild(tag);
+        }
+        auto buildBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Build Color-Solid GIF", "goldFont.fnt", "GJ_button_01.png", 0.68f), this, menu_selector(GifColorSelectPopup::onBuild));
+        buildBtn->setPosition({ 0, -84 }); m->addChild(buildBtn);
+        return true;
+    }
+
+    void onToggleColor(CCObject* sender) {
+        auto* btn = static_cast<CCMenuItemSpriteExtra*>(sender);
+        int idx = btn->getTag();
+        if (idx < 0 || idx >= (int)m_colors.size()) return;
+        int k = m_colors[idx];
+        bool isSolid = !m_solidSelected.count(k);
+        if (isSolid) m_solidSelected.insert(k); else m_solidSelected.erase(k);
+        if (auto* lbl = static_cast<CCLabelBMFont*>(btn->getNormalImage()->getChildByTag(500))) {
+            lbl->setString(isSolid ? "SOLID" : "PASS");
+            lbl->setColor(isSolid ? ccColor3B{ 120, 255, 120 } : ccColor3B{ 255, 255, 255 });
+        }
+    }
+
+    void onBuild(CCObject*) {
+        m_cfg.solidAll = false; m_cfg.solidKeys = m_solidSelected;
+        auto p = m_path; auto c = m_cfg;
+        this->onClose(nullptr);
+        if (auto* ed = LevelEditorLayer::get()) importGif(ed, p, c);
+    }
+
+public:
+    static GifColorSelectPopup* create(const asp::fs::Path& path, GifCfg cfg, std::vector<int> colors) {
+        auto r = new GifColorSelectPopup();
+        if (r && r->init(path, cfg, std::move(colors))) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r); return nullptr;
+    }
+};
+class GifPopup : public geode::Popup {
+protected:
+    TextInput *m_w = nullptr, *m_f = nullptr, *m_s = nullptr, *m_skinSz = nullptr;
+    CCMenuItemToggler *m_unl = nullptr, *m_fit = nullptr, *m_sol = nullptr, *m_ico = nullptr;
+
+    bool init() {
+        if (!Popup::init(450.0f, 295.0f)) return false;
+        this->setTitle("GIF Importer, 3D Rigged Models, Skins & GDPS");
+        auto sz = m_mainLayer->getContentSize();
+        auto row = [&](const char* t, const std::string& d, float x, CommonFilter flt, TextInput*& o) {
+            auto l = CCLabelBMFont::create(t, "bigFont.fnt");
+            l->setScale(0.22f); l->setPosition({ sz.width / 2 + x - 28, sz.height - 54 });
+            m_mainLayer->addChild(l);
+            o = TextInput::create(44.0f, d); o->setString(d); o->setCommonFilter(flt);
+            o->setPosition({ sz.width / 2 + x + 22, sz.height - 54 });
+            m_mainLayer->addChild(o);
+        };
+        row("Width:", "96", -155, CommonFilter::Uint, m_w);
+        row("Frames:", "0", -52, CommonFilter::Uint, m_f);
+        row("Speed:", "1.0", 52, CommonFilter::Float, m_s);
+        row("SkinSz:", fmt::format("{:.1f}", getSkinScale()), 155, CommonFilter::Float, m_skinSz);
+
+        auto m = CCMenu::create(); m->setPosition({ sz.width / 2, sz.height / 2 }); m_mainLayer->addChild(m);
+        auto tog = [&](const char* t, float x, float y, bool on, CCMenuItemToggler*& o) {
+            o = CCMenuItemToggler::createWithStandardSprites(this, nullptr, 0.48f);
+            o->toggle(on); o->setPosition({ x, y }); m->addChild(o);
+            auto l = CCLabelBMFont::create(t, "bigFont.fnt");
+            l->setScale(0.20f); l->setAnchorPoint({ 0, 0.5f });
+            l->setPosition({ sz.width / 2 + x + 13, sz.height / 2 + y });
+            m_mainLayer->addChild(l);
+        };
+        tog("Auto-Fit", -185, 36, true, m_fit);
+        tog("Unlock", -82, 36, false, m_unl);
+        tog("All Solid", 12, 36, false, m_sol);
+        tog("All Icons", 112, 36, isUnlockIconsOn(), m_ico);
+
+        auto btn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Pick GIF / Image", "goldFont.fnt", "GJ_button_01.png", 0.46f), this, menu_selector(GifPopup::onPick));
+        btn->setPosition({ -142, -16 }); m->addChild(btn);
+        auto colBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Solid by Color", "goldFont.fnt", "GJ_button_02.png", 0.46f), this, menu_selector(GifPopup::onPickColor));
+        colBtn->setPosition({ 0, -16 }); m->addChild(colBtn);
+        auto autoLvlBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Auto Level", "goldFont.fnt", "GJ_button_05.png", 0.46f), this, menu_selector(GifPopup::onAutoLevel));
+        autoLvlBtn->setPosition({ 142, -16 }); m->addChild(autoLvlBtn);
+
+        auto modelBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("3D Model (Rig)", "goldFont.fnt", "GJ_button_02.png", 0.46f), this, menu_selector(GifPopup::onImport3D));
+        modelBtn->setPosition({ 0, -60 }); m->addChild(modelBtn);
+
+        auto skinBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Skins & Trail", "goldFont.fnt", "GJ_button_04.png", 0.44f), this, menu_selector(GifPopup::onOpenSkins));
+        skinBtn->setPosition({ -155, -104 }); m->addChild(skinBtn);
+        auto clearBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Clear Skins", "goldFont.fnt", "GJ_button_06.png", 0.44f), this, menu_selector(GifPopup::onClearSkin));
+        clearBtn->setPosition({ -52, -104 }); m->addChild(clearBtn);
+        auto multBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Safe Multi", "goldFont.fnt", "GJ_button_05.png", 0.44f), this, menu_selector(GifPopup::onLootMult));
+        multBtn->setPosition({ 52, -104 }); m->addChild(multBtn);
+        auto srvBtn = CCMenuItemSpriteExtra::create(ButtonSprite::create("Servers", "goldFont.fnt", "GJ_button_03.png", 0.44f), this, menu_selector(GifPopup::onServerSwitch));
+        srvBtn->setPosition({ 155, -104 }); m->addChild(srvBtn);
+        return true;
+    }
+    GifCfg readCfg() {
+        if (m_ico) Mod::get()->setSavedValue<bool>("unlock_icons", m_ico->isToggled());
+        if (m_skinSz) {
+            float sk = std::atof(m_skinSz->getString().c_str());
+            if (sk > 0.05f) Mod::get()->setSavedValue<double>("skin_scale", std::clamp(sk, 0.2f, 5.0f));
+        }
+        GifCfg cfg;
+        cfg.fit = m_fit && m_fit->isToggled();
+        cfg.unl = m_unl && m_unl->isToggled();
+        cfg.solidAll = m_sol && m_sol->isToggled();
+        int w = std::atoi(m_w->getString().c_str());
+        int f = std::atoi(m_f->getString().c_str());
+        float s = std::atof(m_s->getString().c_str());
+        cfg.w = cfg.unl ? (w >= 4 ? w : 150) : (w >= 8 && w <= 140 ? w : 96);
+        cfg.f = cfg.unl ? 0 : std::max(0, f);
+        cfg.spd = (s > 0.05f) ? s : 1.0f;
+        return cfg;
+    }
+
+    void onAutoLevel(CCObject*) { readCfg(); this->onClose(nullptr); AutoLevelPopup::create()->show(); }
+    void onImport3D(CCObject*) {
+        bool autoFit = readCfg().fit; this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, {}), [autoFit](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) import3DModel(ed, opt.value(), autoFit);
+        });
+    }
+    void onServerSwitch(CCObject*) { readCfg(); this->onClose(nullptr); ServerSwitchPopup::create()->show(); }
+    void onLootMult(CCObject*) { readCfg(); this->onClose(nullptr); LootMultPopup::create()->show(); }
+    void onOpenSkins(CCObject*) { readCfg(); this->onClose(nullptr); SkinManagerPopup::create()->show(); }
+    void onClearSkin(CCObject*) {
+        readCfg(); clearAllCustomSkins(); s_trailSkin.clear();
+        Notification::create("Restored Normal Skins & Trail!", NotificationIcon::Info)->show();
+    }
+
+    void onPick(CCObject*) {
+        GifCfg cfg = readCfg(); this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, {}), [cfg](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg);
+        });
+    }
+
+    void onPickColor(CCObject*) {
+        GifCfg cfg = readCfg(); this->onClose(nullptr);
+        async::spawn(utils::file::pick(utils::file::PickMode::OpenFile, {}), [cfg](auto res) {
+            if (res.isOk()) if (auto opt = res.unwrap()) {
+                auto cols = extractTopColors(opt.value());
+                if (cols.empty()) { if (auto* ed = LevelEditorLayer::get()) importGif(ed, opt.value(), cfg); }
+                else GifColorSelectPopup::create(opt.value(), cfg, cols)->show();
+            }
+        });
+    }
+
+public:
+    static GifPopup* create() {
+        auto r = new GifPopup();
+        if (r && r->init()) { r->autorelease(); return r; }
+        CC_SAFE_DELETE(r); return nullptr;
+    }
+};
+
+struct GifEditorUI : Modify<GifEditorUI, EditorUI> {
+    bool init(LevelEditorLayer* ed) {
+        if (!EditorUI::init(ed)) return false;
+        auto btn = CCMenuItemSpriteExtra::create(
+            CircleButtonSprite::createWithSpriteFrameName("GJ_plusBtn_001.png", 0.85f, CircleBaseColor::Green, CircleBaseSize::Small),
+            this, menu_selector(GifEditorUI::onBtn)
+        );
+        auto m = CCMenu::create();
+        m->setPosition({ 185.0f, CCDirector::sharedDirector()->getWinSize().height - 25.0f });
+        m->addChild(btn);
+        this->addChild(m, 10);
+        return true;
+    }
+    void onBtn(CCObject*) { GifPopup::create()->show(); }
+};
